@@ -138,7 +138,10 @@ Multi-agent code review with CodeRabbit CLI integration. 5 specialized agents �
 /author-sweep                              # Every open PR/MR you authored: fixes and replies owed
 ```
 
-**Status:** ✅ Production Ready | **Version:** 1.20.0
+**Status:** ✅ Production Ready | **Version:** 1.22.0
+
+**What's New in 1.22.0:**
+- A finding on removed code with no surviving line nearby is posted on the removed line itself: `old_line` in the threads JSON, the old side on GitLab, the LEFT side on GitHub. It used to stay terminal-only.
 
 **What's New in 1.20.0:**
 - `/review-sweep` goes over every open PR/MR where you are a reviewer — `/review`, `/rereview` or a delta review as each needs — and `/author-sweep` over the unresolved threads on your own. Report-only unless you confirm.
