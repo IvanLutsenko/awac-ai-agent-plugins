@@ -394,6 +394,8 @@ class ReverseConverter:
             'warnings': self.warnings,
             'manually_maintained': manually_maintained,
         }
+        if decision.get('capabilities') is not None:
+            decision_data['capabilities'] = decision['capabilities']
         decision_path = self.plugin_path / '.plugin-cross-port.json'
         # JSON (via plugin_state) so the file round-trips with load_decision_file.
         self._write(decision_path, dump_state(decision_data), overwrite=True)

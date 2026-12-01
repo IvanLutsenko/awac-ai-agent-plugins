@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -262,6 +263,28 @@ class ConverterTest(unittest.TestCase):
         self.assertEqual(
             cc_to_codex.Converter(plugin, self.repo_root, False, False, False).run(), 0
         )
+
+
+    def test_cc_to_codex_takes_capabilities_from_decision_file_and_keeps_them(self):
+        plugin = self.make_cc_plugin()
+        manifest = plugin / ".codex-plugin" / "plugin.json"
+        decision = plugin / ".plugin-cross-port.json"
+        run = lambda: cc_to_codex.Converter(plugin, self.repo_root, False, False, False).run()
+
+        self.assertEqual(run(), 0)
+        self.assertEqual(read_json(manifest)["interface"]["capabilities"], ["Read", "Write"])
+
+        state = read_json(decision)
+        state["capabilities"] = ["Read"]
+        decision.write_text(json.dumps(state), encoding="utf-8")
+        for _ in range(2):  # the rewritten decision file must keep the key
+            self.assertEqual(run(), 0)
+            self.assertEqual(read_json(manifest)["interface"]["capabilities"], ["Read"])
+        self.assertEqual(read_json(decision)["capabilities"], ["Read"])
+
+        state["capabilities"] = "Read"
+        decision.write_text(json.dumps(state), encoding="utf-8")
+        self.assertEqual(run(), 1)
 
 
 if __name__ == "__main__":

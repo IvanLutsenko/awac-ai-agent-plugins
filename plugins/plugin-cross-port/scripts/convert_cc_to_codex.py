@@ -254,7 +254,13 @@ class Converter:
             default={},
         )
 
-    def build_codex_manifest(self, cc: dict) -> dict:
+    def build_codex_manifest(self, cc: dict, capabilities: list = None) -> dict:
+        """Codex shows interface.capabilities in its plugin UI and enforces nothing.
+
+        The value comes from `capabilities` in .plugin-cross-port.json. Without it
+        the plugin keeps Read + Write: allowed-tools cannot prove a plugin is
+        read-only (kozai declares none, its read-only side is an MCP server).
+        """
         name = cc.get('name', self.plugin_path.name)
         version = cc.get('version', '0.1.0')
         description = cc.get('description', '')
@@ -282,7 +288,7 @@ class Converter:
                 'shortDescription': short,
                 'developerName': author_name,
                 'category': 'Development',
-                'capabilities': ['Read', 'Write'],
+                'capabilities': capabilities or ['Read', 'Write'],
             },
         }
 
@@ -427,6 +433,14 @@ class Converter:
         plugin_name: str = cc.get('name', self.plugin_path.name)
         decision = self.load_decision_file()
         manually_maintained: list[str] = decision.get('manually_maintained', []) or []
+        capabilities = decision.get('capabilities')
+        if capabilities is not None and not (
+            isinstance(capabilities, list)
+            and capabilities
+            and all(isinstance(c, str) and c for c in capabilities)
+        ):
+            print(f"ERROR: capabilities in {plugin_name}/.plugin-cross-port.json must be a non-empty list of strings, got {capabilities!r}")
+            return 1
 
         # Guard: refuse to override source_of_truth without --force
         existing_sot = decision.get('source_of_truth', '')
@@ -442,7 +456,7 @@ class Converter:
         # --- .codex-plugin/plugin.json ---
         codex_manifest_path = self.plugin_path / '.codex-plugin' / 'plugin.json'
         if not self._is_manually_maintained(codex_manifest_path, manually_maintained):
-            codex = self.build_codex_manifest(cc)
+            codex = self.build_codex_manifest(cc, capabilities)
             self._write(
                 codex_manifest_path,
                 json.dumps(codex, indent=2, ensure_ascii=False) + '\n',
@@ -593,6 +607,8 @@ class Converter:
             'warnings': self.warnings,
             'manually_maintained': manually_maintained,
         }
+        if capabilities is not None:
+            decision_data['capabilities'] = capabilities
         decision_path = self.plugin_path / '.plugin-cross-port.json'
         # JSON (via plugin_state) so the file round-trips: load_decision_file
         # reads it back with the same module. dump_yaml emitted nested YAML that

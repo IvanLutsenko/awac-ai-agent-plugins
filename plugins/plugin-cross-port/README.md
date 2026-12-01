@@ -6,7 +6,7 @@ Converts individual plugins in either direction and reconciles dual-target
 Claude Code and Codex marketplaces. A repository chooses one canonical
 marketplace, while each plugin keeps its own `source_of_truth`.
 
-**Version:** 0.12.2
+**Version:** 0.13.0
 
 ---
 
@@ -200,6 +200,9 @@ available and emit a warning.
 ---
 
 ## Changelog
+
+### 0.13.0
+- **Added:** `capabilities` in the Codex manifest comes from the plugin's `.plugin-cross-port.json` (for example `"capabilities": ["Read"]` for a read-only plugin) and survives `marketplace sync`. It used to be `["Read", "Write"]` for every plugin, read-only ones included, and a hand edit of the manifest was overwritten on the next sync. Without the key the value stays `["Read", "Write"]`. Codex only shows this list in its plugin UI and enforces nothing; `references/mapping.md` no longer calls it a replacement for `allowed-tools`.
 
 ### 0.12.2
 - **Fixed:** `skills_authored` now covers agents too. A plugin whose Codex skills are hand-written got its agents generated as Codex skills anyway (only command skills were skipped), so they sat beside the authored ones and duplicated them. Both are skipped now, and the generated folders are removed.
