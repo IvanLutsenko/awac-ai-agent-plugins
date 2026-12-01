@@ -59,9 +59,10 @@ free list of strings and passes it to the app-server plugin response for the UI
 (`codex-rs/core-plugins/src/manifest.rs`, `codex-rs/app-server/src/request_processors/plugins.rs`);
 no sandbox or approval path reads it. OpenAI's own plugins use `Interactive`, `Read`, `Write`.
 
-The generator writes `["Read", "Write"]` unless the plugin's `.plugin-cross-port.json` sets
-`"capabilities"`, for example `["Read"]` for a read-only plugin. The key survives every
-`marketplace sync`; edit it there, not in `.codex-plugin/plugin.json`.
+The generator copies `"capabilities"` from the plugin's `.claude-plugin/plugin.json`, for example
+`["Read"]` for a read-only plugin, and writes `["Read", "Write"]` when the key is absent. Edit it
+there, not in `.codex-plugin/plugin.json`, which every `marketplace sync` regenerates. Claude Code
+accepts the extra key (`claude plugin validate` passes).
 
 ## Known limitations
 

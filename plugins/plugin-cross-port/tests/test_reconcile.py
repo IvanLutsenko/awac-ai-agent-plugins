@@ -160,22 +160,6 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(policies["one"], "AVAILABLE")
         self.assertEqual(policies["two"], "NOT_AVAILABLE")
 
-    def test_capabilities_key_survives_attach_sync_and_failure(self):
-        make_cc_marketplace(self.repo, ["one", "two"])
-        make_cc_plugin(self.repo, "one")
-        (self.repo / "plugins/two").mkdir(parents=True)  # no manifest: conversion fails
-        for name in ("one", "two"):
-            write_json(self.repo / f"plugins/{name}/.plugin-cross-port.json", {"capabilities": ["Read"]})
-
-        self.reconciler().attach_marketplace("claude-code")
-        self.reconciler().sync()
-
-        manifest = read_json(self.repo / "plugins/one/.codex-plugin/plugin.json")
-        self.assertEqual(manifest["interface"]["capabilities"], ["Read"])
-        for name in ("one", "two"):
-            state = read_json(self.repo / f"plugins/{name}/.plugin-cross-port.json")
-            self.assertEqual(state["capabilities"], ["Read"], name)
-
     def test_failed_cc_target_is_omitted_and_other_plugins_continue(self):
         make_codex_marketplace(self.repo, ["one", "two"])
         make_codex_plugin(self.repo, "one")

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "plugin": "clip-maker",
-  "generated_at": "2026-12-01T13:52:39+00:00",
+  "generated_at": "2026-12-01T15:53:25+00:00",
   "source_of_truth": "claude-code",
   "decisions": {
     "skills_shared": false,

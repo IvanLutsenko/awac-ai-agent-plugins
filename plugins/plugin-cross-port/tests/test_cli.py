@@ -152,25 +152,6 @@ class CliTest(unittest.TestCase):
             apply_result.stdout + apply_result.stderr,
         )
 
-    def test_capabilities_key_survives_plugin_attach_and_switch_source(self):
-        self.attach_one()
-        state_path = self.repo / "plugins/one/.plugin-cross-port.json"
-        set_caps = lambda caps: write_json(state_path, {**read_json(state_path), "capabilities": caps})
-
-        set_caps(["Read"])
-        self.assertEqual(self.run_cli("plugin", "attach", "plugins/one", "--source", "claude-code").returncode, 0)
-        self.assertEqual(self.run_cli("plugin", "switch-source", "plugins/one", "--to", "codex").returncode, 0)
-        self.assertEqual(read_json(state_path)["capabilities"], ["Read"])
-
-    def test_invalid_capabilities_keep_failing_sync(self):
-        self.attach_one()
-        state_path = self.repo / "plugins/one/.plugin-cross-port.json"
-        write_json(state_path, {**read_json(state_path), "capabilities": []})
-
-        for _ in range(2):
-            self.assertNotEqual(self.run_cli("marketplace", "sync").returncode, 0)
-        self.assertEqual(read_json(state_path)["capabilities"], [])
-
     def test_plugin_switch_source_updates_state_after_clean_sync(self):
         self.attach_one()
 

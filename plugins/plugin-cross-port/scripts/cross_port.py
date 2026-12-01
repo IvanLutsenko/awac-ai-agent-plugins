@@ -14,7 +14,7 @@ from convert_cc_to_codex import Converter
 from convert_codex_to_cc import ReverseConverter
 from marketplace_sync import plugin_source_path, upsert_cc_entry, upsert_codex_entry
 from plugin_state import load as load_state
-from plugin_state import keep_capabilities, new_plugin_state, save as save_state
+from plugin_state import new_plugin_state, save as save_state
 from reconcile import ReconcileReport, Reconciler
 
 
@@ -141,9 +141,7 @@ def plugin_attach(args: argparse.Namespace, repo_root: Path) -> ReconcileReport:
     name = plugin_path.name
     manifest = read_manifest(plugin_path, args.source)
     name = manifest.get("name", name)
-    plugin_state = keep_capabilities(
-        plugin_path / ".plugin-cross-port.json", new_plugin_state(name, args.source)
-    )
+    plugin_state = new_plugin_state(name, args.source)
     save_state(plugin_path / ".plugin-cross-port.json", plugin_state)
     state.setdefault("plugins", {})[name] = {
         "path": str(plugin_path.relative_to(repo_root)),

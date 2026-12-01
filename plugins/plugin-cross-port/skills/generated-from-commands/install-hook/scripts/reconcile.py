@@ -26,7 +26,7 @@ from marketplace_sync import (
     upsert_codex_entry,
 )
 from plugin_state import load as load_state
-from plugin_state import keep_capabilities, new_plugin_state, save as save_state
+from plugin_state import new_plugin_state, save as save_state
 
 
 @dataclass
@@ -90,9 +90,7 @@ class Reconciler:
         for entry in selected_entries:
             name = entry["name"]
             plugin_path = self._entry_plugin_path(source, entry)
-            plugin_state = keep_capabilities(
-                plugin_path / ".plugin-cross-port.json", new_plugin_state(name, source)
-            )
+            plugin_state = new_plugin_state(name, source)
             save_state(plugin_path / ".plugin-cross-port.json", plugin_state)
             state["plugins"][name] = {
                 "path": self._rel(plugin_path),
@@ -279,8 +277,6 @@ class Reconciler:
                 failed_state = new_plugin_state(name, plugin_source)
                 failed_state["status"] = status
                 failed_state["last_error"] = str(error)
-                if "capabilities" in plugin_state:
-                    failed_state["capabilities"] = plugin_state["capabilities"]
                 if plugin_path.exists():
                     save_state(plugin_path / ".plugin-cross-port.json", failed_state)
                 if target == "codex":

@@ -41,21 +41,6 @@ def new_plugin_state(name: str, source_of_truth: str) -> dict[str, Any]:
     }
 
 
-def keep_capabilities(path: Path, state: dict[str, Any]) -> dict[str, Any]:
-    """Carry the user-set `capabilities` override from the state file at `path` into `state`.
-
-    Copied by key presence, not truthiness: an invalid value must keep failing
-    the next conversion, not vanish on a rewrite.
-    """
-    try:
-        previous = load(path, default={})
-    except ValueError:
-        return state  # unreadable file: nothing to carry, the caller overwrites it anyway
-    if "capabilities" in previous:
-        state["capabilities"] = previous["capabilities"]
-    return state
-
-
 def _loads_legacy(text: str) -> dict[str, Any]:
     payload: dict[str, Any] = {}
     current_list_key: str | None = None

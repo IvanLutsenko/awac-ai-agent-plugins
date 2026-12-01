@@ -69,7 +69,7 @@ Build the Codex manifest from the source Claude manifest:
 }
 ```
 
-`capabilities` is shown in the Codex UI and not enforced. Take it from `"capabilities"` in `.plugin-cross-port.json` when set (for example `["Read"]` for a read-only plugin), otherwise `["Read", "Write"]`.
+`capabilities` is shown in the Codex UI and not enforced. Take it from `"capabilities"` in the source `.claude-plugin/plugin.json` when set (for example `["Read"]` for a read-only plugin), otherwise `["Read", "Write"]`.
 
 Rules:
 - Do NOT include `hooks` — Codex validator rejects it
