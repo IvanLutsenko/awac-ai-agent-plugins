@@ -84,8 +84,7 @@ revision, the only thing that counts as evidence.
 **GitLab:**
 ```bash
 umask 077
-DISC_FILE="$(mktemp)"
-trap 'rm -f "$DISC_FILE"' EXIT
+DISC_FILE="$(mktemp)"; echo "$DISC_FILE"
 glab api --paginate "projects/<project>/merge_requests/<iid>/discussions?per_page=100" > "$DISC_FILE"
 ```
 
@@ -108,8 +107,7 @@ whether a thread is resolved, so a REST-based re-review would re-report threads 
 
 ```bash
 umask 077
-DISC_FILE="$(mktemp)"
-trap 'rm -f "$DISC_FILE"' EXIT
+DISC_FILE="$(mktemp)"; echo "$DISC_FILE"
 gh api graphql --paginate -F owner="<owner>" -F name="<repo>" -F number=<number> -f query='
 query($owner:String!, $name:String!, $number:Int!, $endCursor:String) {
   repository(owner: $owner, name: $name) {
@@ -573,6 +571,14 @@ If anything is still 🚩 *claimed*, ❌ *not fixed*, ⚠️ *partial*, or
 says it was fixed — don't approve on your own initiative: say what's open and ask. Only proceed past
 such a thread on the user's explicit go-ahead, same as "close everything" in Step 6 — and name which
 threads you approved over, so the gap doesn't get lost.
+
+## Cleanup
+
+The last thing this command does in a run, whatever step it stopped at: remove the discussion dump
+(`rm "<the DISC_FILE path it printed>"` — a trap would have deleted it at the end of its own shell call)
+and run `/review`'s Cleanup for the `$CRDIR` and the worktree Step 4b made. Steps 6 and 7 need
+neither, so a run that ends before them cleans up too. A failed removal is one line in the report with
+the path.
 
 ## Codex differences
 

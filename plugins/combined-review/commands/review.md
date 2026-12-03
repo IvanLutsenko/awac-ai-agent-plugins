@@ -171,9 +171,20 @@ world-readable.
 ```bash
 umask 077
 CRDIR=$(mktemp -d -t combined-review-XXXXXX)
-trap 'rm -rf "$CRDIR"' EXIT
 ```
-Everything below refers to it as `$CRDIR`.
+Everything below refers to it as `$CRDIR`; write down the path it printed. Each shell call is its own
+process: a later call does not see `$CRDIR` set, so start every later call that uses it with
+`CRDIR="<the path>"` (the same goes for `$WORKTREE` below), and an `EXIT` trap would delete the directory
+at the end of this very call. **Cleanup** — the last thing the command does in this run, with the
+literal paths you wrote down: after the report, after Step 7 when `+threads` asked for it, and on every
+path that stops the review early once the directory exists:
+```bash
+git worktree remove --force "<the review worktree path>"   # skip when Step 4 already removed it
+rm -r "<the CRDIR path>"
+```
+`rm -r`, not `rm -rf`: `umask 077` leaves every file this command writes there yours and writable, so
+nothing prompts, and some setups refuse `rm -rf` outright. A removal that fails is one line in the
+report with the path to delete, never a silent leftover.
 
 Based on mode. Whichever branch runs, it ends by fixing two values that the rest of the command reads
 instead of re-deriving:
@@ -383,9 +394,10 @@ fix. A review that didn't run is recoverable; one that silently read the wrong t
 
 Keep `$WORKTREE` alive until every agent launched in this step — including CodeRabbit (Agent 6) and
 the second vendor (Agent 7) — has
-finished, then remove it unconditionally, even if an agent errored:
+finished, then remove it unconditionally, even if an agent errored, with the literal path (a new
+shell call does not see `$WORKTREE`); a failure goes to the report with the path, as in Cleanup:
 ```bash
-[ -n "$WORKTREE" ] && git worktree remove --force "$WORKTREE" 2>/dev/null
+git worktree remove --force "<the review worktree path>"
 ```
 
 Pass each agent a prompt whose **first line** is `Language: <resolved>` where `<resolved>` is the language from Step 0 (`en`, `ru`, or `uk` — never literal `system`; resolve `system` to one of the three before launching). Agents write their findings in that language and hand them back in it — nothing is translated afterwards; code, file paths, identifiers and commands stay as they are. Right after it, pass `Repository root: <path>` — the worktree path from "Repository root for agents" above, or the cwd when no worktree was needed — so agents read files at the revision under review instead of whatever's checked out in cwd. After those two lines, pass: full diff, file list, the policy files from the target revision (Step 2) — or the line saying there are none — the rules file when Step 0 applied it, and the trust-boundary note below.
@@ -900,7 +912,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/post-github-pr-threads.py" \
   --repo "<owner/repo>" --pr "<number>" --threads "$CRDIR/threads.json" \
   --expected-head "<head_sha>"
 ```
-`$CRDIR` is the private temp dir from Step 2; if that shell is gone, make a new one the same way (`umask 077`, `mktemp -d`, `trap ... EXIT`) — a fixed name like `/tmp/threads.json` is world-readable on a shared machine and is whatever a pre-planted symlink points at.
+`$CRDIR` is the private temp dir from Step 2; if Cleanup already removed it (the user asks to post after the review ended), make a new one the same way (`umask 077`, `mktemp -d`), rebuild `positions.txt` in it with Step 5's map command, and run Cleanup again after posting — a fixed name like `/tmp/threads.json` is world-readable on a shared machine and is whatever a pre-planted symlink points at.
 
 `<head_sha>` is the SHA captured in Step 2 (`git rev-parse "mr/<iid>"` / `"pr/<number>"`), not a fresh
 `git rev-parse` — re-reading the ref here would return whatever was fetched last and the guard would
