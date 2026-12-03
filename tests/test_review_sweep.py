@@ -1,6 +1,8 @@
 """review-sweep.py: what a PR/MR needs is decided from what was reviewed, not from who typed last."""
 import importlib.util
 import stat
+import subprocess
+import signal
 import sys
 import tempfile
 import time
@@ -237,11 +239,30 @@ class RunTest(unittest.TestCase):
             self.assertFalse(marker.exists())
 
     def test_no_ps_still_kills_the_session(self):
-        with mock.patch.object(M.subprocess, "run", side_effect=FileNotFoundError("ps")):
-            self.assertEqual(M.descendant_groups(1), set())
         failed = mock.Mock(returncode=1, stdout="", stderr="ps: denied")
-        with mock.patch.object(M.subprocess, "run", return_value=failed):
-            self.assertEqual(M.descendant_groups(1), set())
+        for broken in ({"side_effect": FileNotFoundError("ps")}, {"return_value": failed}):
+            proc = subprocess.Popen(["sleep", "30"], start_new_session=True)
+            try:
+                with mock.patch.object(M.subprocess, "run", **broken):
+                    M.kill_tree(proc)
+                self.assertEqual(proc.returncode, -signal.SIGKILL)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    def test_kill_lists_again_until_no_new_group_appears(self):
+        # a group that shows up only on the second listing (a fork under way at the stop) is killed too
+        listings = iter([{11}, {11, 22}, {11, 22}])
+        calls = []
+        proc = mock.Mock(pid=7)
+        with mock.patch.object(M, "descendant_groups", side_effect=lambda pid: next(listings)), \
+                mock.patch.object(M.os, "killpg", side_effect=lambda g, sig: calls.append((g, sig))):
+            M.kill_tree(proc)
+        killed = {g for g, sig in calls if sig == signal.SIGKILL}
+        self.assertEqual(killed, {7, 11, 22})
+        self.assertIn((22, signal.SIGSTOP), calls)
+        first_kill = next(i for i, c in enumerate(calls) if c[1] == signal.SIGKILL)
+        self.assertTrue(all(sig == signal.SIGSTOP for _, sig in calls[:first_kill]))
 
     def test_stopped_sweep_starts_no_further_step(self):
         M.STOP.set()

@@ -142,6 +142,7 @@ Multi-agent code review with CodeRabbit CLI integration. 5 specialized agents �
 
 **What's New in 1.24.0:**
 - One line again: the `next` line (1.20.0 sweeps, 1.22.0, 1.23.0) and the `main` line (1.18.0–1.21.1) shipped in parallel; 1.24.0 carries both — second vendor and `rules`, `/rereview` new-code pass and removed-line threads, `/review-sweep` and `/author-sweep`.
+- `vendor_effort` takes any level the vendor CLI knows (`xhigh`, `max`, Codex `ultra`).
 
 **What's New in 1.23.0:**
 - `rules` config key: a file of review rules kept outside the repository, passed to the agents beside `CLAUDE.md`/`AGENTS.md`; the repo policy wins where they disagree.

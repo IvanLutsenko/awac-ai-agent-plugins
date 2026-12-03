@@ -43,7 +43,7 @@ subscription of whoever runs the review, and the diff goes to that vendor; `off`
 reason. A missing CLI, a timeout or a quota error makes it `unavailable` in the report, never a failed
 review.
 
-**`vendor_model`**, **`vendor_effort`** — empty (default) or a model id and `low|medium|high` for
+**`vendor_model`**, **`vendor_effort`** — empty (default) or a model id and a reasoning level (`[a-z]+`, e.g. `low` … `xhigh`, `max`, Codex `ultra`) for
 the second-vendor pass: `codex exec -m … -c model_reasoning_effort=…`, `claude -p --model … --effort …`.
 When empty, the vendor CLI uses its own config. The plugin forces no effort. Use these keys to make
 the review pass cheaper than your everyday model, for example `gpt-6.2-sol` and `medium`.

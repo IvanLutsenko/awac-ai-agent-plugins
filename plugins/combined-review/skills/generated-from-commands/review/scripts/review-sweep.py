@@ -301,18 +301,27 @@ def kill_tree(proc):
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
     else:
         # The second vendor runs in a process group of its own (vendor-run.py), and a SIGKILL leaves its
-        # cleanup handler no chance: kill every group the session's descendants are in. The session is
-        # stopped first, so nothing new starts between the listing and the kill.
-        try:
-            os.killpg(proc.pid, signal.SIGSTOP)
-        except (ProcessLookupError, PermissionError):
-            pass
-        for group in {proc.pid} | descendant_groups(proc.pid):
-            try:
-                os.killpg(group, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+        # cleanup handler no chance: kill every group the session's descendants are in. Groups are
+        # stopped and listed again until no new one shows up - a stopped process starts nothing, and a
+        # fork already under way surfaces in the next listing - and only then killed.
+        groups = {proc.pid}
+        for _ in range(5):
+            for group in groups:
+                signal_group(group, signal.SIGSTOP)
+            found = groups | descendant_groups(proc.pid)
+            if found == groups:
+                break
+            groups = found
+        for group in groups:
+            signal_group(group, signal.SIGKILL)
     proc.wait()
+
+
+def signal_group(group, sig):
+    try:
+        os.killpg(group, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
 
 
 def descendant_groups(pid):

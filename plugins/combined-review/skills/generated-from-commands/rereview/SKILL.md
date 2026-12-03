@@ -347,23 +347,46 @@ and the second vendor, the same worktree rules. In this order:
    `grep` exits 1 when nothing matched — that is the "nothing new" case; 2 is an error.
    `SINCE MAP FAILED` → same as an empty position map: not reviewed, say why. Otherwise an empty
    `positions.new` means nothing new (no commits, or only a rebase): skip the agents and say "no new
-   code since <short baseline>" — unless the baseline diff removed lines: a dropped guard is new code
-   too. Check with `git diff -M --unified=0 "<baseline>" "<head_sha>" | grep -c '^-[^-]'`, counting only
-   files that are in the PR/MR diff. Removed lines and nothing new added → run the step anyway on the
-   full PR/MR map, with two changes to step 4 below: the agents get "Report only on what these removals
-   did; read the rest of the diff for context:" and those `-` hunks of the baseline diff instead of
-   `positions.new`; and after `filter-findings.py`, keep only findings whose code is on one of those
-   `-` lines (placed by "Findings on deleted lines" in `/review` Step 5) — drop every `[KEEP ]` or
-   `[MOVED]` on an added line as outside the new code. If `positions.new` is not empty, replace
-   `positions.txt` with it.
+   code since <short baseline>" — unless the author removed code since the baseline: a dropped guard,
+   or a file put back to the target's version, is new code too. The author's removals are the lines
+   removed between baseline and head minus the lines the target branch itself removed over the same
+   span (a rebase or a merge of the target brings those in). `<target>` is the target branch as
+   `/review` Step 2 fetched it:
+   ```bash
+   git diff -M --unified=0 "<baseline>" "<head_sha>" > "$CRDIR/since.diff" || echo "SINCE MAP FAILED"
+   git diff -M --unified=0 "$(git merge-base "<baseline>" "<target>")" "$(git merge-base "<head_sha>" "<target>")" \
+     > "$CRDIR/target.diff" || echo "SINCE MAP FAILED"
+   python3 -c 'import sys
+   def removed(path):
+       out, path_now, header = set(), None, False
+       for line in open(path, encoding="utf-8", errors="replace"):
+           line = line.rstrip("\n")
+           if line.startswith("diff --git "):
+               header = True
+           elif header and line.startswith("--- "):
+               path_now = line[4:]
+           elif line.startswith("@@"):
+               header = False
+           elif not header and line.startswith("-"):
+               out.add((path_now, line[1:]))
+       return out
+   for p, text in sorted(removed(sys.argv[1]) - removed(sys.argv[2])):
+       print(f"{p}\t{text}")' "$CRDIR/since.diff" "$CRDIR/target.diff" > "$CRDIR/removed.new" || echo "SINCE MAP FAILED"
+   ```
+   Lines are compared by file and text, blank lines and lines that start with `-` included. Non-empty
+   `removed.new` with an empty `positions.new` → run the step anyway on the full PR/MR map, with two
+   changes to step 4 below: the agents get "Report only on what these removals did; read the rest of
+   the diff for context:" and `removed.new` instead of `positions.new`; and after `filter-findings.py`,
+   keep a finding only when it is about code in `removed.new`, whatever line it is anchored to (a
+   surviving neighbour or `old_line`) — a finding about code that was not removed is outside the new
+   code, `[KEEP ]` or not. If `positions.new` is not empty, replace `positions.txt` with it.
 4. **`/review` Steps 3–5** — CodeRabbit check, all agents, scoring and filtering. Three differences:
    - every agent prompt carries, after the diff: "Report only on these lines; read the rest of the
      diff for context:" and the content of `positions.new`;
    - `filter-findings.py` runs against the narrowed `positions.txt`, so a finding outside the new
      lines is dropped however many agents raised it;
-   - the `[DROP ]` check for removed code (`/review` Step 5) looks for `-` lines in
-     `git diff -M --unified=0 "<baseline>" "<head_sha>"`, not in `<diff-spec>`: code removed before
-     your last review is not new. A line removed since the baseline that is not removed in the PR/MR
+   - the `[DROP ]` check for removed code (`/review` Step 5) looks for the code in `removed.new`, not in
+     `<diff-spec>`: code removed before your last review, or by the target branch, is not new. A line removed since the baseline that is not removed in the PR/MR
      diff (the PR/MR added it earlier) has no old-side position on the forge: such a finding is
      terminal-only, as in `/review --since`.
 

@@ -37,10 +37,14 @@ error.
 - `voice` — empty (default) or a path to a style file; only affects the text of threads posted in Step 7
 - `vendor_model` — empty (default: whatever the vendor CLI's own config sets) or a model id for Agent 7
   (`gpt-6.2-sol` for `codex`, `sonnet` for `claude`)
-- `vendor_effort` — empty (default: the vendor CLI's own config) or `low`, `medium`, `high` for Agent 7
+- `vendor_effort` — empty (default: the vendor CLI's own config) or any reasoning level the vendor CLI
+  takes, for Agent 7 (`codex`: `low` … `xhigh`, `max`, `ultra`; `claude`: `low` … `xhigh`, `max`)
 
 Both vendor keys go into a shell command, and the project file can come from the branch under review.
-Accept `vendor_effort` only as `low`, `medium` or `high`, and `vendor_model` only as `[A-Za-z0-9._-]+`.
+Accept `vendor_effort` only as `[a-z]+`, and `vendor_model` only as `[A-Za-z0-9._-]+`. A level the
+vendor does not know: `codex exec` exits non-zero, so the pass is `unavailable`; `claude -p` prints
+`Unknown --effort value`, runs at its default effort and exits 0 — when `vendor.log` has that line,
+keep the findings and say in the report's second-vendor line that the effort was ignored.
 If a value does not match, ignore it as if it were empty, and say in one line in the report which value
 was ignored.
 - `rules` — empty (default) or a path to a file of review rules kept outside the repository
@@ -580,8 +584,8 @@ set the deadline:
 python3 -c 'import time; print(time.time() + 600)' > "$CRDIR/vendor.deadline"
 ```
 Past it, the wrapper stops the whole process group and exits 124; the `rc=` line still prints. Ten
-minutes past the others covers what was measured: a `codex exec` review on effort high, the slowest
-setting, took a median of under 3 minutes, and eight runs of nine finished within 6. If your runtime can only run the command
+minutes past the others covers what was measured: a `codex exec` review on effort high took a median of under 3 minutes, and eight runs of nine finished within 6; `xhigh` and above are
+not measured and may hit the deadline. If your runtime can only run the command
 blocking, the deadline is never written and the wrapper's one-hour backstop is the only limit — say
 so in the report when it fires.
 

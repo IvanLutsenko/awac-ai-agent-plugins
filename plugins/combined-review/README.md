@@ -179,7 +179,7 @@ model: sonnet       # sonnet | opus | haiku | inherit
 coderabbit: auto    # auto | off
 second_vendor: off  # off | auto
 vendor_model:       # empty | model id for the second vendor (e.g. gpt-6.2-sol)
-vendor_effort:      # empty | low | medium | high
+vendor_effort:      # empty | any level the vendor CLI takes (low … xhigh, max, ultra)
 voice:              # empty | path to a style file (used by +threads only)
 rules:              # empty | path to a file of review rules kept outside the repo
 ---
@@ -373,6 +373,9 @@ Every finding includes file path and line number:
 - `/review --since` takes `old_line` from the full PR/MR diff, the side the forge anchors to;
   `/rereview` Step 4b counts a delta that only removed lines as new code, and no longer counts code
   removed before your last review as new.
+- `vendor_effort` takes any level the vendor CLI knows (`xhigh`, `max`, Codex `ultra`), not only
+  `low|medium|high`; an unknown one makes a Codex pass `unavailable`; Claude runs it at its default effort,
+  and the report says so.
 
 ### 1.23.0
 

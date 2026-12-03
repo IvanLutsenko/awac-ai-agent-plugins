@@ -101,7 +101,7 @@ rules: ~/.config/review-rules/my-team.md
 
 Written by /review-config. Keys: language (system|en|ru|uk), model (sonnet|opus|haiku|inherit),
 coderabbit (auto|off), second_vendor (off|auto), vendor_model (empty|model id), vendor_effort
-(empty|low|medium|high), voice (empty|path to a style file), rules (empty|path to a rules file).
+(empty|reasoning level), voice (empty|path to a style file), rules (empty|path to a rules file).
 Project-level overrides live in
 `.claude/combined-review.local.md`.
 ```
