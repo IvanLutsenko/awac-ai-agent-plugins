@@ -274,5 +274,20 @@ class ConverterTest(unittest.TestCase):
         )
 
 
+    def test_cc_to_codex_capabilities_come_from_the_source_manifest(self):
+        plugin = self.make_cc_plugin()
+        converter = cc_to_codex.Converter(plugin, self.repo_root, False, False, False)
+
+        default = converter.build_codex_manifest({"name": "sample"})
+        self.assertEqual(default["interface"]["capabilities"], ["Read", "Write"])
+
+        read_only = converter.build_codex_manifest({"name": "sample", "capabilities": ["Read"]})
+        self.assertEqual(read_only["interface"]["capabilities"], ["Read"])
+
+        for bad in ([], "Read", [""]):
+            with self.assertRaises(ValueError):
+                converter.build_codex_manifest({"name": "sample", "capabilities": bad})
+
+
 if __name__ == "__main__":
     unittest.main()

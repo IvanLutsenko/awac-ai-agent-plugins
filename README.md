@@ -132,13 +132,16 @@ Multi-agent code review with CodeRabbit CLI integration. 5 specialized agents �
 /review --base main                        # Current branch vs main
 /review feature/X feature/Y +comments     # Add an optional agent (+comments, +types, +simplify)
 /review feature/X feature/Y all           # All agents, optional ones included
-/review-config                             # Language, model, CodeRabbit, voice, rules
-/rereview 123 +resolve +approve            # Were my threads fixed? → resolve → approve (PR or MR)
+/review-config                             # Language, model, CodeRabbit, second vendor, voice, rules
+/rereview 123 +resolve +approve            # Were my threads fixed? New code ok? → resolve → approve (PR or MR)
 /review-sweep                              # Every open PR/MR you review: what needs what
 /author-sweep                              # Every open PR/MR you authored: fixes and replies owed
 ```
 
-**Status:** ✅ Production Ready | **Version:** 1.23.0
+**Status:** ✅ Production Ready | **Version:** 1.24.0
+
+**What's New in 1.24.0:**
+- One line again: the `next` line (1.20.0 sweeps, 1.22.0, 1.23.0) and the `main` line (1.18.0–1.21.1) shipped in parallel; 1.24.0 carries both — second vendor and `rules`, `/rereview` new-code pass and removed-line threads, `/review-sweep` and `/author-sweep`.
 
 **What's New in 1.23.0:**
 - `rules` config key: a file of review rules kept outside the repository, passed to the agents beside `CLAUDE.md`/`AGENTS.md`; the repo policy wins where they disagree.
@@ -150,6 +153,30 @@ Multi-agent code review with CodeRabbit CLI integration. 5 specialized agents �
 - `/review-sweep` goes over every open PR/MR where you are a reviewer — `/review`, `/rereview` or a delta review as each needs — and `/author-sweep` over the unresolved threads on your own. Report-only unless you confirm.
 - `/review-sweep` runs its reviews in the background, finds new commits by the commit graph, sweeps GitLab MRs you approved, and works on Windows with Cyrillic and Kazakh text.
 - `/author-sweep` acts only on threads from reviewers and project members, shows the diff before every push and replies only after the push landed.
+
+**What's New in 1.21.1:**
+- `/rereview` lifts your own GitLab «Request changes» after a successful approve; an approval alone left the MR blocked.
+
+**What's New in 1.21.0:**
+- CodeRabbit findings no longer vanish: every one goes through the same filter as the agents', and the report counts them and lists each dropped one with a reason.
+- The report ends on the author's name and login, not the login alone.
+- `/rereview` counts the new-code pass as done only when all five agents ran on it; reading the commits in the main loop is not the pass, and approval is held back otherwise.
+- The second vendor no longer forces `model_reasoning_effort=high`; new `vendor_model` / `vendor_effort` keys pick a cheaper model and effort for the review pass.
+
+**What's New in 1.20.0:**
+- `security-reviewer` also looks for weakened tamper defences (root/jailbreak, integrity and anti-fraud checks bypassed or gated on a flag that can reach release), web-view bridges open to any origin, sensitive screens left capturable, and biometric fallbacks that look accidental. Worded per class, not per stack.
+
+**What's New in 1.19.0:**
+- `/rereview` now also reviews the code added since your last review — a full `/review` pass limited to the new lines — so `+approve` no longer approves code nobody read. A finding there holds back the approval; `-new` skips the pass.
+
+**What's New in 1.18.2:**
+- The second-vendor pass now runs until 10 minutes after the other agents finish instead of a fixed 10 minutes from launch, so a long review on a big MR is not cut while the rest of the review is still working. Its child processes are stopped with it.
+
+**What's New in 1.18.1:**
+- The second-vendor pass is locked down further: `codex exec` starts from a temp dir with `--ignore-rules`, so the reviewed branch's `.codex/` config, MCP servers and rules never load; `claude -p` runs with `--restricted`, so it reads nothing outside the repository. Both CLIs are capped at 10 minutes, and only a run that exits 0 with findings or a final `clean` counts — anything else is `unavailable`.
+
+**What's New in 1.18.0:**
+- `second_vendor: auto` adds one pass by the other vendor's CLI — `codex exec` when `/review` runs in Claude Code, `claude -p` when it runs in Codex. Off by default: the diff goes to that vendor under the reviewer's own subscription. A missing CLI, a timeout or a quota error shows as `unavailable` in the report and never fails the review.
 
 **What's New in 1.17.1:**
 - `/review` and `/rereview` end the report with the PR/MR author and a link to it, so a review running in a side pane says whom the findings go to and where.
@@ -234,7 +261,13 @@ python3 plugins/plugin-cross-port/scripts/cross_port.py plugin adapt plugins/exa
 python3 plugins/plugin-cross-port/scripts/cross_port.py plugin adapt plugins/example --apply
 ```
 
-**Status:** 🔨 Beta | **Version:** 0.12.4
+**Status:** 🔨 Beta | **Version:** 0.13.1
+
+**What's New in 0.13.1:**
+- Carries the 0.12.3/0.12.4 fixes from `next` onto 0.13.0: the Codex manifest declares `"commands": []` (no duplicate `source-command-*` skills), and a run on Windows writes what macOS/Linux writes.
+
+**What's New in 0.13.0:**
+- `capabilities` in the Codex manifest comes from `"capabilities"` in the plugin's own `.claude-plugin/plugin.json` (for example `["Read"]` for a read-only plugin), so `marketplace sync` keeps it; an invalid value fails the conversion. Same contract as the corporate copy already uses for kozai. It used to be `["Read", "Write"]` for every plugin, read-only ones included, and a hand edit of the manifest was overwritten on the next sync. Without the key the value stays `["Read", "Write"]`. Codex only shows this list in its plugin UI and enforces nothing; `references/mapping.md` no longer calls it a replacement for `allowed-tools`.
 
 **What's New in 0.12.4:**
 - Runs on Windows produce the same files as on macOS/Linux: LF line ends, `/` in every generated path, and a report that no longer crashes on a legacy console code page.
@@ -399,7 +432,7 @@ Automated vertical clip creator for talks and presentations. Whisper + Claude + 
 
 Talk decks on top of the [Craft](https://github.com/IvanLutsenko/craft) skill: a fresh holiday theme per talk, the author's defaults, a themed Harold on the closing slide, a PDF for organizers and a card on the author's site.
 
-**What's New in 0.5.2:** Codex no longer lists `/deck-harold` twice (its own `source-command-deck-harold` next to the generated skill). 0.5.1: `/deck-publish --public` takes a deck published with `--hidden` onto the site. 0.5.0: `/deck-google-slides` in 2x with counters as GIFs and `--update` in place, so transitions and the organizer's copy survive; `/deck-publish --hidden` for a deck reachable by link only.
+**What's New in 0.6.1:** Codex no longer lists `/deck-harold` twice (its own `source-command-deck-harold` next to the generated skill). 0.6.0: `/deck-new` may offer one or two signature SVG scenes for claims the audience would underestimate, built only on the author's pick. 0.5.1: `/deck-publish --public` takes a deck published with `--hidden` onto the site. 0.5.0: `/deck-google-slides` in 2x with counters as GIFs and `--update` in place, so transitions and the organizer's copy survive; `/deck-publish --hidden` for a deck reachable by link only.
 
 📚 **[Full Documentation](plugins/talk-deck/README.md)**
 
@@ -421,7 +454,7 @@ Talk decks on top of the [Craft](https://github.com/IvanLutsenko/craft) skill: a
 /deck-publish --event "Podlodka #17"            # card on the author's site, no push; --hidden for link-only
 ```
 
-**Status:** 🔨 Beta | **Version:** 0.5.2
+**Status:** 🔨 Beta | **Version:** 0.6.1
 
 **Features:**
 - Needs the Craft skill; the plugin holds only commands and a hook

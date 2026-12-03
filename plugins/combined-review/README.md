@@ -2,7 +2,7 @@
 
 Multi-agent code review with CodeRabbit CLI integration.
 
-**Version:** 1.23.0
+**Version:** 1.24.0
 
 ---
 
@@ -82,7 +82,8 @@ you decline.
 ### Re-review: `/rereview`
 
 Follow-up to `/review ... +threads` — checks whether **your own** unresolved threads were
-actually fixed in the new revision, then resolves them and approves. GitHub PRs and GitLab MRs.
+actually fixed in the new revision, reviews the code added since your last review, then resolves
+and approves. GitHub PRs and GitLab MRs.
 
 ```bash
 /rereview !158                # report only: per-thread ✅ / ⚠️ / ❌ / 🕓 verdicts
@@ -90,12 +91,20 @@ actually fixed in the new revision, then resolves them and approves. GitHub PRs 
 /rereview !158 +approve       # ...and approve the MR
 /rereview 42 +approve         # same on a GitHub PR
 /rereview !158 +agents        # one agent per file instead of inline checking
+/rereview !158 +threads       # post findings on the new code as inline threads
+/rereview !158 -new           # thread verdicts only, skip the new-code review
+/rereview !158 +approve-anyway # approve even with findings on the new code
 /rereview                     # PR/MR of the current branch
 ```
 
 Verdicts come from the code at the head revision, not from replies: GitLab's *"changed this line in
 version N of the diff"* auto-note and GitHub's `isOutdated` both fire on any line shift or file move,
 and "исправил" is a claim, not evidence.
+
+The new code gets a full `/review` pass — the five agents, CodeRabbit, the second vendor — on the
+current diff, with findings kept only on lines added since the revision your newest thread was left
+on. A rebase onto the target doesn't count as new code. A finding there holds back `+approve`;
+`+approve-anyway` overrides it. `-new` skips the pass and also holds back the approval.
 
 ---
 
@@ -168,6 +177,9 @@ or by hand as YAML frontmatter:
 language: system    # system | en | ru | uk
 model: sonnet       # sonnet | opus | haiku | inherit
 coderabbit: auto    # auto | off
+second_vendor: off  # off | auto
+vendor_model:       # empty | model id for the second vendor (e.g. gpt-6.2-sol)
+vendor_effort:      # empty | low | medium | high
 voice:              # empty | path to a style file (used by +threads only)
 rules:              # empty | path to a file of review rules kept outside the repo
 ---
@@ -182,6 +194,19 @@ rules:              # empty | path to a file of review rules kept outside the re
 - **`coderabbit`** — `auto` uses the CLI when it's installed and authenticated, `off` skips the check
   entirely (no install prompt, no CodeRabbit section). Credentials stay with the CLI
   (`coderabbit auth login` / `coderabbit auth status`); the plugin stores none.
+- **`second_vendor`** — `off` by default. `auto` adds one pass by the other vendor's CLI next to the
+  five agents: `codex exec` (read-only sandbox; model and effort from `vendor_model` / `vendor_effort`, else your `~/.codex/config.toml`) when
+  `/review` runs in Claude Code, `claude -p` (`--restricted`, read-only tools confined to the repo, plan mode — the reviewed
+  branch's `.claude/` hooks and MCP servers never load) when it runs in Codex. The
+  diff and the PR/MR description go to that vendor under your own subscription and spend its limits —
+  check that the code may go there. Its findings pass the same filter as the agents' and carry
+  `[source: codex]` / `[source: claude]`; it may run until 10 minutes after the other agents finish; a missing CLI, timeout or quota error is one
+  `unavailable (<reason>)` line in the report. **From Codex:** `claude` needs the Keychain and the
+  network, which the Codex sandbox closes, so each run asks to leave the sandbox; under `codex exec`
+  nobody can approve, and the pass is unavailable. Don't silence the prompt with a
+  `prefix_rule` for `claude -p`: it would match any flags after it, including ones a prompt-injected
+  diff asks for. The Claude Code side runs `codex exec` with `--ignore-rules` from a temp dir, so the
+  reviewed branch's `.codex/` config and rules never load.
 - **`voice`** — empty by default. Set it to a file describing how you write review comments
   (e.g. `~/.claude/skills/my-voice/SKILL.md`) and `+threads` rewords every posted thread by it:
   the claim first in your words, then the line and scenario as evidence. What is found and the
@@ -334,6 +359,14 @@ Every finding includes file path and line number:
 
 ## Changelog
 
+### 1.24.0
+
+- **The `next` and `main` lines are one again.** 1.20.0 (sweeps), 1.22.0 and 1.23.0 were released on
+  `next` while 1.18.0–1.21.1 were released on `main`; the two 1.20.0 entries below are different
+  releases. 1.24.0 carries both: the second-vendor pass with `vendor_model`/`vendor_effort` next to
+  `rules`, the `/rereview` new-code pass next to old-side (removed-line) threads, and `/review-sweep`
+  / `/author-sweep`.
+
 ### 1.23.0
 
 - **`rules` config key: review rules kept outside the repository.** A team often reviews by rules the
@@ -400,6 +433,76 @@ Every finding includes file path and line number:
 - **A reply that promises a fix is not "waiting on the reviewer".** When your last note is newer but
   the fix it promises or claims is not at the head, the thread goes to the fix list.
 - `/author-sweep` can edit files: `Edit` and `Write` are in its allowed tools.
+
+### 1.21.1
+
+- `/rereview` Step 7 on GitLab: after a successful approve, lifts your own «Request changes» (GraphQL
+  `mergeRequestDestroyRequestedChanges`, only when your `reviewState` is `REQUESTED_CHANGES`). An
+  approval does not lift it, and the step was missing, so each run improvised it. A held-back or 409
+  approve never lifts it; a failed lift is reported with the call to run by hand.
+
+### 1.21.0
+
+- CodeRabbit: every finding in the log becomes a `[source: coderabbit]` line in `findings.txt` and goes
+  through Step 5 like an agent's; question-style findings get the check they name. The report always
+  says `N findings, K kept` and lists each dropped one with its reason; it is omitted only with
+  `coderabbit: off`. Runs with 16 and 20 CodeRabbit findings had produced reports that never mentioned
+  CodeRabbit.
+- The report's last line is `Name (@login) · URL`: `gh pr view` author name, `glab api` `.author.name`,
+  `gh api users/<login>` in `/rereview`. Login alone only when the forge has no name.
+- `/rereview` Step 4b: the pass counts only when all five agents ran on the new lines; the report's
+  `Ran:` line names what ran, an incomplete pass says so and holds back approval.
+- Second vendor: `-c model_reasoning_effort=high` is gone — it overrode the user's own effort and spent
+  the Codex plan in a few reviews. New keys `vendor_model` and `vendor_effort` (`codex exec -m/-c`,
+  `claude -p --model/--effort`); empty means the CLI's own config.
+
+### 1.20.0
+
+- `security-reviewer` covers four mobile-app classes the generic list missed. Critical: tamper
+  defences (root/jailbreak, app-integrity, anti-fraud) removed, short-circuited or gated on a flag
+  or build setting that can reach a release build; a native bridge in an embedded web view callable
+  from any origin. Warning: a sensitive screen left capturable while the app protects its others; a
+  biometric passcode fallback that reads as accidental. Phrased per class, not per stack, so the
+  agent stays stack-agnostic.
+
+### 1.19.0
+
+- `/rereview` reviews the code added since your last review (Step 4b). Before, it only checked your
+  threads and glanced at ±15 lines around each, so `+approve` approved code no reviewer had read.
+  The baseline is the anchor of your newest thread, resolved ones included; the pass runs `/review`
+  Steps 2–5 in full and keeps findings only on lines added since the baseline that are also in the
+  PR/MR diff, so a rebase onto the target is not new code. Unreachable baseline → the whole diff is
+  reviewed and the report says so. A finding there holds back `+approve` unless `+approve-anyway`;
+  `+threads` posts them; `-new` skips the pass. A position map that fails to build is reported as
+  "not reviewed", never as "nothing new", and holds back `+approve` too.
+
+### 1.18.2
+
+- Second vendor, time limit: no longer a fixed 10 minutes from launch but 10 minutes after the other
+  agents and CodeRabbit finish, so a slow review on effort high is not cut while the rest is still
+  running. `scripts/vendor-run.py` replaces `perl alarm`: it runs the CLI in its own process group,
+  stops the whole group at the deadline (rc 124, child processes included) and has a one-hour
+  backstop that applies only while no deadline is written, and a TERM to the wrapper takes the group down too. `Bash(perl:*)` left the allowed tools.
+
+### 1.18.1
+
+- Second vendor, isolation: `codex exec` runs from `$CRDIR` with `--ignore-rules` — started in a
+  worktree of a trusted repo it would load the reviewed branch's `.codex/` config, MCP servers and
+  rules outside the sandbox. `claude -p` swaps `--setting-sources user` for `--restricted`, which also
+  confines Read/Grep/Glob to the repository. The docs no longer suggest a `prefix_rule` for
+  `claude -p`: it matches any flags after it. `Bash(claude:*)` left the allowed tools.
+- Second vendor, failures: both CLIs run under `perl -e 'alarm 600'`, so a timeout still prints
+  `rc=`. Only `rc=0` is a result; clean means a last line of exactly `clean`; partial output of a
+  failed run is dropped; a declined approval is `unavailable`.
+
+### 1.18.0
+
+- `second_vendor: auto|off` (default `off`): one more reviewer from the other vendor — `codex exec`
+  from Claude Code, `claude -p` from Codex. The agent picks the CLI by what it is, not by environment
+  variables: nested runs inherit both `CLAUDECODE` and `CODEX_*`. `claude -p` gets a 32k output ceiling
+  through `--settings` (the 8000 default turns a long report into an API error). From Codex the call
+  asks to leave the sandbox; the plugin never writes a Codex rule itself. `claude -p` runs with
+  `--setting-sources user --strict-mcp-config`, so a reviewed branch cannot run its own hooks.
 
 ### 1.17.1
 

@@ -55,7 +55,7 @@
     },
     {
       "name": "combined-review",
-      "version": "1.23.0",
+      "version": "1.24.0",
       "description": "Combined code review: multi-agent analysis (code-reviewer, git-historian, silent-failure-hunter, test-analyzer, security-reviewer) + CodeRabbit CLI. GitHub PR + GitLab MR (inline threads, /rereview follow-up, /review-sweep and /author-sweep over every open PR/MR).",
       "source": "./plugins/combined-review",
       "author": {
@@ -88,7 +88,7 @@
     },
     {
       "name": "plugin-cross-port",
-      "version": "0.12.4",
+      "version": "0.13.1",
       "description": "Bidirectional conversion between Claude Code and Codex plugin formats. CC → Codex and Codex → CC, one-shot or continuous. Auto-converts agents to standalone Codex skills.",
       "source": "./plugins/plugin-cross-port",
       "author": {
@@ -121,7 +121,7 @@
     },
     {
       "name": "talk-deck",
-      "version": "0.5.2",
+      "version": "0.6.1",
       "description": "Talk decks on top of the Craft skill: a fresh holiday theme per talk, the author's defaults, a themed Harold at the end, a PDF for organizers or a repo, a Google Slides copy, a roast by every agent and a card on the author's site.",
       "author": {
         "name": "Ivan Lutsenko",

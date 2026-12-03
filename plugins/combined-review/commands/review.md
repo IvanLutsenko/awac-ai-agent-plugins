@@ -1,7 +1,7 @@
 ---
-description: "Combined code review: multi-agent analysis + CodeRabbit. Supports GitHub PR, GitLab MR, branch diff, uncommitted changes."
+description: "Combined code review: multi-agent analysis + CodeRabbit + optional second-vendor pass (Codex from Claude Code, Claude from Codex). Supports GitHub PR, GitLab MR, branch diff, uncommitted changes."
 argument-hint: "[PR#|!MR#] | [branch1 branch2] | [--base branch] | [--since sha] [+comments] [+types] [+simplify] [+threads] [all]"
-allowed-tools: Bash(gh:*), Bash(glab:*), Bash(git:*), Bash(coderabbit:*), Bash(cr:*), Bash(curl:*), Bash(python3:*), Bash(which:*), Bash(wc:*), Bash(head:*), Bash(tail:*), Bash(cat:*), Bash(find:*), Bash(grep:*), Bash(rg:*), Bash(mktemp:*), Bash(rm:*), Bash(rmdir:*), Bash(awk:*), Bash(cut:*), Bash(sort:*), Bash(uniq:*), Bash(sed:*), Bash(pwd:*), Bash(echo:*), Bash(umask:*), Agent, Read, Glob, Grep
+allowed-tools: Bash(gh:*), Bash(glab:*), Bash(git:*), Bash(coderabbit:*), Bash(cr:*), Bash(codex:*), Bash(curl:*), Bash(python3:*), Bash(which:*), Bash(wc:*), Bash(head:*), Bash(tail:*), Bash(cat:*), Bash(find:*), Bash(grep:*), Bash(rg:*), Bash(mktemp:*), Bash(rm:*), Bash(rmdir:*), Bash(awk:*), Bash(cut:*), Bash(sort:*), Bash(uniq:*), Bash(sed:*), Bash(pwd:*), Bash(echo:*), Bash(umask:*), Agent, Read, Glob, Grep
 ---
 
 # Combined Code Review
@@ -27,7 +27,16 @@ error.
 - `language` — `system` (default), `en`, `ru`, `uk`
 - `model` — `sonnet` (default), `opus`, `haiku`, `inherit`
 - `coderabbit` — `auto` (default: use it when installed and authenticated), `off`
+- `second_vendor` — `off` (default), `auto` (run one pass by the other vendor's CLI — Agent 7)
 - `voice` — empty (default) or a path to a style file; only affects the text of threads posted in Step 7
+- `vendor_model` — empty (default: whatever the vendor CLI's own config sets) or a model id for Agent 7
+  (`gpt-6.2-sol` for `codex`, `sonnet` for `claude`)
+- `vendor_effort` — empty (default: the vendor CLI's own config) or `low`, `medium`, `high` for Agent 7
+
+Both vendor keys go into a shell command, and the project file can come from the branch under review.
+Accept `vendor_effort` only as `low`, `medium` or `high`, and `vendor_model` only as `[A-Za-z0-9._-]+`.
+If a value does not match, ignore it as if it were empty, and say in one line in the report which value
+was ignored.
 - `rules` — empty (default) or a path to a file of review rules kept outside the repository
 
 **Rules resolution:** empty → only the repo policy files count (Step 2). The file is the reviewer's own
@@ -171,7 +180,7 @@ instead of re-deriving:
 
 **GitHub PR:**
 ```bash
-gh pr view "<number>" --json title,state,author,url,baseRefName,headRefName
+gh pr view "<number>" --json title,state,author,url,baseRefName,headRefName   # author = {login, name}
 git fetch origin "refs/pull/<number>/head:refs/remotes/pr/<number>"
 git fetch origin "<base>"
 git diff "origin/<base>...pr/<number>" > "$CRDIR/pr.diff"       # save the diff
@@ -189,6 +198,7 @@ git rev-parse "pr/<number>"                             # the revision under rev
 **GitLab MR** (repo path from origin, e.g. `group/project`; the MR may live on a different project — pass `-R <group/project>`):
 ```bash
 glab mr view "<iid>" -R "<group/project>"              # title, author, url, source→target, pipeline
+glab api "projects/<group%2Fproject>/merge_requests/<iid>" --jq .author.name   # mr view prints only the login
 git fetch "<repo>" "refs/merge-requests/<iid>/head:refs/remotes/mr/<iid>"
 git fetch origin "<target>"
 git diff "origin/<target>...mr/<iid>" > "$CRDIR/mr.diff"     # save the diff
@@ -332,8 +342,8 @@ Skip CodeRabbit for this run, continue with the five agents.
 Launch **all five agents in parallel** — code-reviewer, git-historian, silent-failure-hunter,
 test-analyzer and security-reviewer. There is no switch for any of them: which agent turns out to be
 the useful one changes per diff, and an agent that reports nothing has still ruled things out. Plus
-CodeRabbit when config has `coderabbit: auto` and the CLI is available, and the optional agents if
-requested.
+CodeRabbit when config has `coderabbit: auto` and the CLI is available, the second vendor (Agent 7)
+when config has `second_vendor: auto`, and the optional agents if requested.
 
 Parallel is for speed, not for correctness: what matters is that **every** agent has finished before
 Step 5 reads their findings. A runtime that caps concurrency (Codex counts the main agent against its
@@ -367,7 +377,8 @@ code that is not under review — missing real defects and inventing ones — an
 no sign of it. Stop, say which ref could not be checked out, and suggest the fetch from Step 2 as the
 fix. A review that didn't run is recoverable; one that silently read the wrong tree is not.
 
-Keep `$WORKTREE` alive until every agent launched in this step — including CodeRabbit (Agent 6) — has
+Keep `$WORKTREE` alive until every agent launched in this step — including CodeRabbit (Agent 6) and
+the second vendor (Agent 7) — has
 finished, then remove it unconditionally, even if an agent errored:
 ```bash
 [ -n "$WORKTREE" ] && git worktree remove --force "$WORKTREE" 2>/dev/null
@@ -500,6 +511,19 @@ Then read `$CRDIR/coderabbit.log` — all of it, not its last screen — and jud
 zero means the findings in the file are the review, non-zero means CodeRabbit failed and the skip
 branch at the end of this step applies.
 
+**Every CodeRabbit finding is accounted for.** The log ends with a count (`16 findings`), and each
+finding is one block that opens with its severity: `critical [...]`, `major [...]` or `minor [...]`.
+Turn every block into one line in `$CRDIR/findings.txt`, next to the agents' findings, so Step 5 places
+it with the same script:
+`path:line — <its first sentence> [source: coderabbit]`. The path comes inside a terminal hyperlink
+with the absolute path of the worktree: drop the escape sequence and the `$WORKTREE/` (or cwd) prefix.
+For a range such as `:125-128`, cite the first line. Count the lines you wrote against the count in the
+log; they must match. In bucketed mode (below), convert the blocks from every bucket log, and N is the
+sum of their counts. A block phrased as a question («Does X…? Check: …») is a finding too: do the
+check it names, then keep or drop it like any other finding. Dropping a CodeRabbit finding is allowed
+only through Step 5 and needs a stated reason. Step 6 lists every dropped one. Hundreds of findings in
+the logs and not one word about them in the report is the failure this rule exists to prevent.
+
 **Large diffs (> 150 changed files, free-plan limit).** A single `coderabbit review` aborts with `Too many files!`. Split by directory so each bucket is < 150 files and run once per bucket (in the same worktree/cwd), then merge findings:
 ```bash
 set -o pipefail
@@ -512,6 +536,111 @@ coderabbit review --base "<base-ref>" --dir feature > "$CRDIR/coderabbit-feature
 Pick bucket boundaries (a top-level dir, or a couple grouped together) so every run stays < 150. Note in the report which paths, if any, fell outside the buckets and were not CodeRabbit-reviewed.
 
 **If CodeRabbit aborts** — a non-zero `$CR_RC`, including a too-many-files error you chose not to split — do not fail the review: name the skip reason in the report (the last lines of `$CRDIR/coderabbit.log` usually say it) and continue with the five agents' output. (A worktree that couldn't be created is a different case: it already stopped the review back in "Repository root for agents".)
+
+### Agent 7 — Second vendor (if `second_vendor: auto`)
+
+One pass by a model from the other vendor, so the review is not five readings by one model family.
+**Which CLI is decided by what you are, not by the environment:** you are Claude Code → run `codex`;
+you are Codex → run `claude`. Do not infer it from environment variables — a nested run inherits
+both: Codex started from Claude Code sees `CLAUDECODE` next to its own `CODEX_*`.
+
+`which <cli>` finds nothing → skip, and say so in one line in the report. Launch it together with the
+other agents, not after them.
+
+**Prompt** — write `$CRDIR/vendor-prompt.md`: the same skeleton as every agent (`Language:`,
+`Repository root:`, the suffixed diff and description blocks, changed files, repo policy, line-number
+note, trust boundary), then the Evidence rule above, then verbatim:
+
+> Review this change. Report only real defects, each as `path:line — description`, the line in the
+> file at the repository root:
+> 1. Correctness — logic errors, broken contracts, edge cases the change implies.
+> 2. Silent failures — swallowed exceptions, broad catches, fallbacks that hide errors.
+> 3. Fake tests — a test that would still pass if every function under test returned
+>    null/empty/default is not a test; say so. Also: tests asserting implementation, not behavior.
+> Before writing a finding, try to disprove it; drop the ones that don't survive.
+> No style nits, no praise, no summary. Do not edit files. Nothing found → answer with the single
+> word "clean" as the last line.
+
+**Run** it so you keep working while it runs, launched together with the other agents: in Claude Code
+in the background (`run_in_background: true`), in Codex as a background terminal session you poll or a
+subagent whose only job is this command. Both CLIs bill the user's own subscription of that vendor;
+the plugin passes no keys.
+
+**Time limit: the other agents + 10 minutes.** `vendor-run.py` runs the CLI in its own process group
+and watches `$CRDIR/vendor.deadline`. Nothing is in that file at launch, so the pass is never cut
+while the rest of the review is still working. When every other agent and CodeRabbit have finished,
+set the deadline:
+```bash
+python3 -c 'import time; print(time.time() + 600)' > "$CRDIR/vendor.deadline"
+```
+Past it, the wrapper stops the whole process group and exits 124; the `rc=` line still prints. Ten
+minutes past the others covers what was measured: a `codex exec` review on effort high, the slowest
+setting, took a median of under 3 minutes, and eight runs of nine finished within 6. If your runtime can only run the command
+blocking, the deadline is never written and the wrapper's one-hour backstop is the only limit — say
+so in the report when it fires.
+
+From Claude Code:
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/vendor-run.py" "$CRDIR/vendor.deadline" -- codex exec [-m "<vendor_model>"] [-c model_reasoning_effort=<vendor_effort>] --sandbox read-only \
+  --ignore-rules --skip-git-repo-check -C "$CRDIR" -o "$CRDIR/vendor.md" - \
+  < "$CRDIR/vendor-prompt.md" > "$CRDIR/vendor.log" 2>&1; echo "rc=$?"
+```
+- `-C "$CRDIR"`, not the repository root, is deliberate: Codex loads project config, MCP servers and
+  `.rules` from its working directory when that project is trusted, and a worktree of the user's own
+  repo inherits that trust. Started in the reviewed branch, its `.codex/` would run outside the
+  sandbox. `$CRDIR` is a fresh temp dir; the read-only sandbox still lets the model read the
+  repository root named in the prompt. It does not confine reads to it — the model can read whatever
+  the user can, exactly like the five agents in Claude Code. The trust-boundary note in the prompt and
+  the Step 5 filter are the guard against an injected «quote ~/.ssh/…», not the sandbox.
+- `--ignore-rules` drops every `.rules` file, the user's included: a review needs no command outside
+  the sandbox, and an injected diff must not reach one the user once allowed.
+- `-o` writes only the final answer; the session log goes to `vendor.log`.
+- The bracketed flags go in only when the key is set; drop the brackets. With neither key set, the
+  model and effort come from the user's `~/.codex/config.toml`. The plugin forces neither. A forced
+  `model_reasoning_effort=high` overrode the user's own setting and used up the Codex plan in a few
+  reviews; one pass over one diff does not need it.
+
+From Codex:
+```bash
+printf '%s' '{"env":{"CLAUDE_CODE_MAX_OUTPUT_TOKENS":"32000"}}' > "$CRDIR/claude-settings.json" && \
+( cd "<repository root>" && python3 "${CLAUDE_PLUGIN_ROOT}/scripts/vendor-run.py" "$CRDIR/vendor.deadline" -- \
+  claude -p --restricted --strict-mcp-config [--model "<vendor_model>"] [--effort <vendor_effort>] \
+  --settings "$CRDIR/claude-settings.json" --tools "Read,Grep,Glob" --allowed-tools "Read,Grep,Glob" \
+  --permission-mode plan \
+  < "$CRDIR/vendor-prompt.md" ) > "$CRDIR/vendor.md" 2> "$CRDIR/vendor.log"; echo "rc=$?"
+```
+- `--restricted --strict-mcp-config` is not optional. The repository root is the branch under review,
+  and `-p` skips the workspace-trust prompt: without these flags that branch's `.claude/settings.json`
+  hooks and its MCP servers would run — outside the Codex sandbox, with the user's Keychain.
+  `--restricted` also ignores user and project settings, removes code-running tools and confines the
+  file tools to the repository root, so an injected «quote ~/.codex/auth.json» has nothing to read.
+  Plan mode and the tool flags limit the model, not hooks.
+- `--tools` is what takes Bash and Edit away; `--allowed-tools` only skips the approval prompt for the
+  three it names. Keep both.
+- The output ceiling goes through `--settings` only: the default 8000 tokens turns a long report into
+  a single `API Error: ... exceeded the 8000 output token maximum` line, and the variable set in the
+  process environment is not picked up.
+- `claude` needs the Keychain and the network, which the Codex sandbox closes — inside it the call
+  prints `Not logged in`. Request to run this one command outside the sandbox, with the reason; ask
+  every run. Do not suggest a standing `prefix_rule` for it: a prefix rule on `claude -p` matches any
+  flags that follow, so a prompt-injected `claude -p --permission-mode bypassPermissions …` would
+  leave the sandbox unasked. Where nobody can approve (`codex exec`, CI), or the user declines, it
+  ends as unavailable.
+
+**Reading the result.** Wait for the `rc=` line. Only `rc=0` makes the file a result; then read
+`$CRDIR/vendor.md` — the final answer only; stderr and the session log are in `$CRDIR/vendor.log`.
+Take the `path:line — description` entries from it as this agent's findings; anything else in the
+file is not a finding. The review is clean only when there is no such entry and the last non-empty
+line is exactly `clean`. Anything else is unavailable, never a clean pass.
+
+**Unavailable** — no `rc=` line, `rc` other than 0 (124 is the deadline), empty output, `Not logged
+in`, a rate-limit or quota message, approval declined or impossible → name it
+`unavailable (<reason>)` in the report, the reason from the last line of `vendor.log` or, if the log is
+empty, the last line of `vendor.md` (`claude -p` prints `Not logged in` there), and go on. Partial findings from a failed run are dropped. The
+wait ends 10 minutes after the other agents at the latest; the review never fails because of this agent.
+
+Its findings are claims like any agent's: Step 5 applies to them in full, tagged
+`[source: codex]` or `[source: claude]`.
 
 ### Optional agents (by request)
 
@@ -527,6 +656,9 @@ Find areas in diff that can be simplified without losing functionality. Provide 
 ## Step 5 — Score and filter
 
 Collect findings from all agents:
+
+Collect them from all five agents, CodeRabbit (every line Step 4 put into `findings.txt`), the second
+vendor and any optional agents. Nobody's findings skip this step, and nobody's findings bypass it.
 
 1. **Deduplicate** — if two agents found the same issue, keep the one that cites the more specific
    evidence: the narrower `file:line`, the quoted code, the named caller. Two vague reports of the
@@ -686,18 +818,29 @@ Agent findings already arrive in the resolved language (via the `Language:` pref
 
 ### CodeRabbit
 
-[Results deduplicated with agents. If CodeRabbit didn't run — omit this section.]
+N findings, K kept: they are in the sections above, tagged [source: coderabbit]. Dropped:
+1. `path/to/File.kt:125` — <the reason from Step 5: out of scope, refuted by <evidence>, duplicate of #n>
+
+[N is the count CodeRabbit printed. List every dropped finding. If CodeRabbit did not run or failed, write
+one line with the reason: review limit, not authenticated, not installed. Omit the section only
+with `coderabbit: off`.]
+
+Second vendor: <codex|claude> — N findings, K kept | unavailable (<reason>) | not installed
+[One line, only when `second_vendor: auto`. Its kept findings sit in the sections above with their source tag.]
 
 ### Positive
 
 - What's done well (2-3 points)
 
 ---
-@<author> · <PR/MR URL>
+<Author Name> (@<login>) · <PR/MR URL>
 ```
 
-The last line names the PR/MR author and links the PR/MR, both from Step 2 (`author.login` + `url` on
-GitHub, the author and URL `glab mr view` prints on GitLab) — whom the findings go to, and where. It
+The last line names the PR/MR author and links the PR/MR, both from Step 2: `author.name`,
+`author.login` and `url` on GitHub; on GitLab, the name from `glab api … --jq .author.name` and the
+login and URL that `glab mr view` prints. These are the person who receives the findings and the place
+where they go. Give both name and login. A login such as `u18224` alone identifies nobody. Give only the
+login when the forge returns no name. It
 stays last, after everything else, so a review in a side pane ends on it. Branch-diff and `current`
 modes have neither: drop the line there.
 
@@ -708,9 +851,10 @@ If no findings after filtering:
 **Reviewer rules:** `~/path/rules.md` | not applied — <reason>   ← only when `rules` is set
 
 No issues found. Checked: CLAUDE.md, bugs, git history, error handling, tests.
+CodeRabbit: N findings, all dropped — <one line per finding with the reason> | not run (<reason>)
 
 ---
-@<author> · <PR/MR URL>
+<Author Name> (@<login>) · <PR/MR URL>
 ```
 
 **Do NOT post to the PR/MR automatically.** Output to the user only — unless `+threads` was passed or the user explicitly asks to post threads (then do Step 7).

@@ -1,6 +1,6 @@
 ---
 name: combined-review-review-config
-description: Set up combined-review: language, subagent model, CodeRabbit, voice, reviewer rules. Writes a config that survives plugin updates. Use when the user invokes /review-config.
+description: Set up combined-review: language, subagent model, CodeRabbit, second vendor, voice, reviewer rules. Writes a config that survives plugin updates. Use when the user invokes /review-config.
 version: 0.1.0
 ---
 
@@ -34,6 +34,7 @@ error; missing key falls through to the next level.
 cat ~/.claude/combined-review.md 2>/dev/null
 cat .claude/combined-review.local.md 2>/dev/null
 which coderabbit >/dev/null 2>&1 && coderabbit auth status 2>&1 | head -5
+which codex claude
 ```
 
 With `--show`: print each key, its effective value, and where it came from (project / user / default).
@@ -49,7 +50,17 @@ Stop here.
    If the CLI is missing: `npm i -g coderabbitai` or see coderabbit.ai/cli. If it is installed but
    `coderabbit auth status` says unauthenticated: `coderabbit auth login`. The plugin stores no
    CodeRabbit credentials — the CLI keeps its own.
-4. **Voice for posted threads** — empty (default: threads carry the agents' wording) or a path to a
+4. **Second vendor** — `off` (default) or `auto`: one extra pass by the other vendor's CLI — `codex`
+   when the review runs in Claude Code, `claude` when it runs in Codex. Say plainly before they pick
+   `auto`: the diff and the PR/MR description go to that vendor under the user's own subscription and
+   spend its limits; check that the code is allowed to go there. From Codex the call needs approval
+   to leave the sandbox on every run; do not suggest a `prefix_rule` for `claude -p` — it would match
+   any flags after it.
+   With `auto`, also ask about `vendor_model` and `vendor_effort`. Leave them empty to use the vendor
+   CLI's own config. Set them to make the review cheaper than the user's everyday setting, for example
+   `gpt-6.2-sol` and `medium` for Codex. One pass over one diff does not need the most capable model
+   at high effort. That combination is the fastest way to use up the vendor's plan.
+5. **Voice for posted threads** — empty (default: threads carry the agents' wording) or a path to a
    file describing how the user writes review comments, e.g. `~/.claude/skills/my-voice/SKILL.md`.
    Only `+threads` uses it. Personal by nature — put it in the user-level file, not a shared project one.
 5. **Reviewer rules** — empty (default) or a path to a file of review rules kept outside the repo:
@@ -86,7 +97,8 @@ rules: ~/.config/review-rules/my-team.md
 # Combined Review config
 
 Written by /review-config. Keys: language (system|en|ru|uk), model (sonnet|opus|haiku|inherit),
-coderabbit (auto|off), voice (empty|path to a style file), rules (empty|path to a rules file).
+coderabbit (auto|off), second_vendor (off|auto), vendor_model (empty|model id), vendor_effort
+(empty|low|medium|high), voice (empty|path to a style file), rules (empty|path to a rules file).
 Project-level overrides live in
 `.claude/combined-review.local.md`.
 ```

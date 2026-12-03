@@ -6,7 +6,7 @@ Converts individual plugins in either direction and reconciles dual-target
 Claude Code and Codex marketplaces. A repository chooses one canonical
 marketplace, while each plugin keeps its own `source_of_truth`.
 
-**Version:** 0.12.4
+**Version:** 0.13.1
 
 ---
 
@@ -200,6 +200,12 @@ available and emit a warning.
 ---
 
 ## Changelog
+
+### 0.13.1
+- **Merged:** 0.12.3 and 0.12.4 were released on `next` after 0.13.0 on `main`; 0.13.1 carries both.
+
+### 0.13.0
+- **Added:** `capabilities` in the Codex manifest comes from `"capabilities"` in the plugin's own `.claude-plugin/plugin.json` (for example `["Read"]` for a read-only plugin), so `marketplace sync` keeps it; an invalid value fails the conversion. Same contract as the corporate copy already uses for kozai. It used to be `["Read", "Write"]` for every plugin, read-only ones included, and a hand edit of the manifest was overwritten on the next sync. Without the key the value stays `["Read", "Write"]`. Codex only shows this list in its plugin UI and enforces nothing; `references/mapping.md` no longer calls it a replacement for `allowed-tools`.
 
 ### 0.12.4
 - **Fixed:** A run on Windows writes what a run on macOS or Linux writes. The pre-commit hook regenerated every

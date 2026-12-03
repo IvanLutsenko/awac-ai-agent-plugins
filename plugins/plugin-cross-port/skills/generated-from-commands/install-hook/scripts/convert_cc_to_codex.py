@@ -256,7 +256,23 @@ class Converter:
         )
 
     def build_codex_manifest(self, cc: dict) -> dict:
+        """Codex shows interface.capabilities in its plugin UI and enforces nothing.
+
+        Taken from `capabilities` in the source .claude-plugin/plugin.json, so it
+        survives every sync; without it the plugin keeps Read + Write, because
+        allowed-tools cannot prove a plugin read-only (kozai declares none).
+        """
         name = cc.get('name', self.plugin_path.name)
+        capabilities = cc.get('capabilities', ['Read', 'Write'])
+        if not (
+            isinstance(capabilities, list)
+            and capabilities
+            and all(isinstance(c, str) and c for c in capabilities)
+        ):
+            raise ValueError(
+                f"capabilities in {name}/.claude-plugin/plugin.json must be a "
+                f"non-empty list of strings, got {capabilities!r}"
+            )
         version = cc.get('version', '0.1.0')
         description = cc.get('description', '')
         author_name = ''
@@ -287,7 +303,7 @@ class Converter:
                 'shortDescription': short,
                 'developerName': author_name,
                 'category': 'Development',
-                'capabilities': ['Read', 'Write'],
+                'capabilities': capabilities,
             },
         }
 
