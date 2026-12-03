@@ -304,8 +304,10 @@ def kill_tree(proc):
         # cleanup handler no chance: kill every group the session's descendants are in. Groups are
         # stopped and listed again until no new one shows up - a stopped process starts nothing, and a
         # fork already under way surfaces in the next listing - and only then killed.
+        # ponytail: a descendant that forks into a new session and exits before the listing is
+        # reparented to pid 1 and escapes the tree walk; only a cgroup or a job object would catch it.
         groups = {proc.pid}
-        for _ in range(5):
+        for _ in range(10):
             for group in groups:
                 signal_group(group, signal.SIGSTOP)
             found = groups | descendant_groups(proc.pid)
@@ -320,8 +322,11 @@ def kill_tree(proc):
 def signal_group(group, sig):
     try:
         os.killpg(group, sig)
-    except (ProcessLookupError, PermissionError):
+    except ProcessLookupError:
         pass
+    except PermissionError:
+        if sig == signal.SIGKILL:
+            print(f"cannot kill process group {group}: permission denied; it may still be running", file=sys.stderr)
 
 
 def descendant_groups(pid):

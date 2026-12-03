@@ -331,64 +331,83 @@ and the second vendor, the same worktree rules. In this order:
 
 1. **`/review` Step 2** — it creates `$CRDIR`, fetches the change and fixes `<diff-spec>`. Nothing in
    this step writes to `$CRDIR` before that.
-2. **The PR/MR position map** — build `$CRDIR/positions.txt` exactly as `/review` Step 5 does, with its
-   `POSITION MAP EMPTY` guard. An empty map is a broken map: stop the step and report "new code not
-   reviewed — position map failed". Never read it as "nothing new", which would let `+approve` through.
-3. **What is new** — lines added at head since the baseline **and** part of the PR/MR diff; the second
-   condition drops what a rebase pulled in from the target branch. `-M` keeps a file moved since the
-   baseline from counting as all-new, the same reason Step 3 uses it:
+2. **The PR/MR position map** — build `$CRDIR/positions.txt` exactly as `/review` Step 5 does. An
+   empty map is broken unless the PR/MR provably adds no line:
+   ```bash
+   git diff --numstat "<diff-spec>" > "$CRDIR/numstat.txt" || echo "POSITION MAP FAILED"
+   ```
+   `POSITION MAP FAILED`, or any non-zero first column in `numstat.txt` (`-` for a binary file counts as
+   non-zero), with an empty map → stop the step and report "new code not reviewed — position map
+   failed", never "nothing new", which would let `+approve` through. A clean `numstat.txt` with only
+   zeros in the first column → the PR/MR adds no line, its map is empty by right: go on, only removals
+   can be new there.
+3. **What is new** — two lists, both always built:
+   - **added**: lines added at head since the baseline **and** part of the PR/MR diff; the second
+     condition drops what a rebase pulled in from the target branch. `-M` keeps a file moved since the
+     baseline from counting as all-new, the same reason Step 3 uses it;
+   - **removed**: the author's removals — a dropped guard, or a file put back to the target's version
+     (which can remove code other PR/MR files still use). They are the lines removed between baseline
+     and head minus the lines the target branch removed over the same span (a rebase or a merge of the
+     target brings those in), counted per occurrence, with the PR/MR's own renames applied to the
+     target's paths. `<target>` is the target branch as `/review` Step 2 fetched it.
    ```bash
    set -o pipefail
-   git diff -M --unified=0 "<baseline>" "<head_sha>" \
-     | python3 -c '<the position-map script from /review Step 5>' | sort -u > "$CRDIR/since.txt" \
+   git -c core.quotepath=off diff -M --unified=0 "<baseline>" "<head_sha>" > "$CRDIR/since.diff" || echo "SINCE MAP FAILED"
+   python3 -c '<the position-map script from /review Step 5>' < "$CRDIR/since.diff" | sort -u > "$CRDIR/since.txt" \
      || echo "SINCE MAP FAILED"
    grep -Fxf "$CRDIR/since.txt" "$CRDIR/positions.txt" > "$CRDIR/positions.new"; [ $? -le 1 ] || echo "SINCE MAP FAILED"
-   ```
-   `grep` exits 1 when nothing matched — that is the "nothing new" case; 2 is an error.
-   `SINCE MAP FAILED` → same as an empty position map: not reviewed, say why. Otherwise an empty
-   `positions.new` means nothing new (no commits, or only a rebase): skip the agents and say "no new
-   code since <short baseline>" — unless the author removed code since the baseline: a dropped guard,
-   or a file put back to the target's version, is new code too. The author's removals are the lines
-   removed between baseline and head minus the lines the target branch itself removed over the same
-   span (a rebase or a merge of the target brings those in). `<target>` is the target branch as
-   `/review` Step 2 fetched it:
-   ```bash
-   git diff -M --unified=0 "<baseline>" "<head_sha>" > "$CRDIR/since.diff" || echo "SINCE MAP FAILED"
-   git diff -M --unified=0 "$(git merge-base "<baseline>" "<target>")" "$(git merge-base "<head_sha>" "<target>")" \
-     > "$CRDIR/target.diff" || echo "SINCE MAP FAILED"
+   MB_OLD=$(git merge-base "<baseline>" "<target>") && MB_NEW=$(git merge-base "<head_sha>" "<target>") \
+     || echo "SINCE MAP FAILED"
+   git -c core.quotepath=off diff -M --unified=0 "$MB_OLD" "$MB_NEW" > "$CRDIR/target.diff" || echo "SINCE MAP FAILED"
+   git -c core.quotepath=off diff -M --name-status "$MB_OLD" "<baseline>" > "$CRDIR/renames.txt" || echo "SINCE MAP FAILED"
    python3 -c 'import sys
-   def removed(path):
-       out, path_now, header = set(), None, False
+   from collections import Counter
+   def removed(path, rename):
+       out, path_now, header = Counter(), None, False
        for line in open(path, encoding="utf-8", errors="replace"):
            line = line.rstrip("\n")
            if line.startswith("diff --git "):
                header = True
            elif header and line.startswith("--- "):
-               path_now = line[4:]
+               p = line[4:].rstrip("\t")  # git ends a path with a space in it with a tab
+               p = p[2:] if p.startswith("a/") else p
+               path_now = rename.get(p, p)
            elif line.startswith("@@"):
                header = False
            elif not header and line.startswith("-"):
-               out.add((path_now, line[1:]))
+               out[(path_now, line[1:])] += 1
        return out
-   for p, text in sorted(removed(sys.argv[1]) - removed(sys.argv[2])):
-       print(f"{p}\t{text}")' "$CRDIR/since.diff" "$CRDIR/target.diff" > "$CRDIR/removed.new" || echo "SINCE MAP FAILED"
+   rename = {}
+   for row in open(sys.argv[3], encoding="utf-8", errors="replace"):
+       f = row.rstrip("\n").split("\t")
+       if f[0].startswith("R") and len(f) == 3:
+           rename[f[1]] = f[2]
+   left = removed(sys.argv[1], {}) - removed(sys.argv[2], rename)
+   for (p, text), n in sorted(left.items()):
+       for _ in range(n):
+           print(f"{p}\t{text}")' "$CRDIR/since.diff" "$CRDIR/target.diff" "$CRDIR/renames.txt" \
+     > "$CRDIR/removed.new" || echo "SINCE MAP FAILED"
    ```
-   Lines are compared by file and text, blank lines and lines that start with `-` included. Non-empty
-   `removed.new` with an empty `positions.new` → run the step anyway on the full PR/MR map, with two
-   changes to step 4 below: the agents get "Report only on what these removals did; read the rest of
-   the diff for context:" and `removed.new` instead of `positions.new`; and after `filter-findings.py`,
-   keep a finding only when it is about code in `removed.new`, whatever line it is anchored to (a
-   surviving neighbour or `old_line`) — a finding about code that was not removed is outside the new
-   code, `[KEEP ]` or not. If `positions.new` is not empty, replace `positions.txt` with it.
+   `grep` exits 1 when nothing matched; 2 is an error. `SINCE MAP FAILED` → not reviewed, say why.
+   Lines are compared by file and text, blank lines and lines that start with `-` included;
+   `core.quotepath=off` keeps non-ASCII paths unquoted, so both sides name a file the same way.
+   Both `positions.new` and `removed.new` empty → nothing new (no commits, or only a rebase): skip the
+   agents and say "no new code since <short baseline>". Otherwise, if `positions.new` is not empty,
+   replace `positions.txt` with it; if it is empty, keep the full PR/MR map.
 4. **`/review` Steps 3–5** — CodeRabbit check, all agents, scoring and filtering. Three differences:
-   - every agent prompt carries, after the diff: "Report only on these lines; read the rest of the
-     diff for context:" and the content of `positions.new`;
-   - `filter-findings.py` runs against the narrowed `positions.txt`, so a finding outside the new
-     lines is dropped however many agents raised it;
+   - every agent prompt carries, after the diff, whichever of the two lists is not empty: "Report only
+     on these lines; read the rest of the diff for context:" with `positions.new`, and "Report also on
+     what these removals did:" with `removed.new` (just "Report only on what these removals did" when
+     nothing was added);
+   - `filter-findings.py` runs against `positions.txt` from step 3, so a finding outside the added lines
+     is dropped however many agents raised it — unless it is about code in `removed.new`. With no added
+     lines (`positions.new` empty) there is nothing for the script to place: skip `filter-findings.py`
+     and `/review` Step 5's empty-map guard, and keep by hand only the findings about code in
+     `removed.new`, whatever line they are anchored to (a surviving neighbour or `old_line`);
    - the `[DROP ]` check for removed code (`/review` Step 5) looks for the code in `removed.new`, not in
-     `<diff-spec>`: code removed before your last review, or by the target branch, is not new. A line removed since the baseline that is not removed in the PR/MR
-     diff (the PR/MR added it earlier) has no old-side position on the forge: such a finding is
-     terminal-only, as in `/review --since`.
+     `<diff-spec>`: code removed before your last review, or by the target branch, is not new. A line
+     in `removed.new` that is not removed in the PR/MR diff (the PR/MR added it earlier) has no
+     old-side position on the forge: such a finding is terminal-only, as in `/review --since`.
 
 Do not run `/review`'s Step 6 report — the findings go into this command's report (Step 5 below). With
 `+threads`, post them by `/review` Step 7, against the same narrowed map.
