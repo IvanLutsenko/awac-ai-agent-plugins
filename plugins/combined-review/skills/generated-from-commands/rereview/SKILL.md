@@ -35,7 +35,7 @@ cat ~/.claude/combined-review.md 2>/dev/null        # user-level, applies everyw
 ```
 
 `language` is the report language (`system` → resolve from `CLAUDE.md`/`AGENTS.md`, else English). `model`,
-`coderabbit`, `second_vendor`, `vendor_model`, `vendor_effort` and `voice` drive Step 4b exactly as they drive `/review`. Reading just the project
+`coderabbit`, `second_vendor`, `vendor_model`, `vendor_effort`, `voice` and `rules` drive Step 4b exactly as they drive `/review`. Reading just the project
 file would ignore user-level keys.
 
 ## Arguments
@@ -347,12 +347,25 @@ and the second vendor, the same worktree rules. In this order:
    `grep` exits 1 when nothing matched — that is the "nothing new" case; 2 is an error.
    `SINCE MAP FAILED` → same as an empty position map: not reviewed, say why. Otherwise an empty
    `positions.new` means nothing new (no commits, or only a rebase): skip the agents and say "no new
-   code since <short baseline>". If not empty, replace `positions.txt` with it.
-4. **`/review` Steps 3–5** — CodeRabbit check, all agents, scoring and filtering. Two differences:
+   code since <short baseline>" — unless the baseline diff removed lines: a dropped guard is new code
+   too. Check with `git diff -M --unified=0 "<baseline>" "<head_sha>" | grep -c '^-[^-]'`, counting only
+   files that are in the PR/MR diff. Removed lines and nothing new added → run the step anyway on the
+   full PR/MR map, with two changes to step 4 below: the agents get "Report only on what these removals
+   did; read the rest of the diff for context:" and those `-` hunks of the baseline diff instead of
+   `positions.new`; and after `filter-findings.py`, keep only findings whose code is on one of those
+   `-` lines (placed by "Findings on deleted lines" in `/review` Step 5) — drop every `[KEEP ]` or
+   `[MOVED]` on an added line as outside the new code. If `positions.new` is not empty, replace
+   `positions.txt` with it.
+4. **`/review` Steps 3–5** — CodeRabbit check, all agents, scoring and filtering. Three differences:
    - every agent prompt carries, after the diff: "Report only on these lines; read the rest of the
      diff for context:" and the content of `positions.new`;
    - `filter-findings.py` runs against the narrowed `positions.txt`, so a finding outside the new
-     lines is dropped however many agents raised it.
+     lines is dropped however many agents raised it;
+   - the `[DROP ]` check for removed code (`/review` Step 5) looks for `-` lines in
+     `git diff -M --unified=0 "<baseline>" "<head_sha>"`, not in `<diff-spec>`: code removed before
+     your last review is not new. A line removed since the baseline that is not removed in the PR/MR
+     diff (the PR/MR added it earlier) has no old-side position on the forge: such a finding is
+     terminal-only, as in `/review --since`.
 
 Do not run `/review`'s Step 6 report — the findings go into this command's report (Step 5 below). With
 `+threads`, post them by `/review` Step 7, against the same narrowed map.
@@ -401,6 +414,7 @@ Revision <short head_sha> ("<last commit subject>"), <N> commits since my commen
 "not reviewed (-new)", "not reviewed — <why>", "not fully reviewed — <what's missing>", or
 "no baseline — whole MR reviewed")
 Ran: 5 agents · CodeRabbit N findings, K kept · codex N, K kept   (or "<name> unavailable (<reason>)")
+Reviewer rules: `~/path/rules.md` | not applied — <reason>   ← only when `rules` is set
 1. `Bar.kt:88` — <finding in /review's format> [source: …]
 CodeRabbit dropped:
 1. `Bar.kt:120` — <reason>

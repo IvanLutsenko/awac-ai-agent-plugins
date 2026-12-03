@@ -62,13 +62,17 @@ a push does not make that push reviewed.
 
 | Bucket | Meaning | What runs |
 |---|---|---|
-| `review` | you never looked, or the head you reviewed is gone (rebase, force-push) | `/review` |
-| `delta` | new commits since the head you reviewed — whoever's turn the forge says it is | `/rereview` if your threads are open, then `/review --since <that head>` |
+| `review` | you never looked, or the head you reviewed is gone (rebase, force-push) | `/rereview -new` if your threads are open, then `/review` |
+| `delta` | new commits since the head you reviewed — whoever's turn the forge says it is | `/rereview -new` if your threads are open, then `/review --since <that head>` |
 | `rereview` | your threads are open and it is your turn, or the author replied while you were waiting | `/rereview`, read-only |
 | `merge_only` | only merges of the target since your review — a merged side branch is new code, a `delta` | nothing — listed |
 | `waiting` | the author's turn: nothing pushed, no reply in your threads | nothing — listed |
 | `hold` | a draft, or more than 300 changed files | nothing — ask the user |
 | `done` | approved at the current head | nothing — listed |
+
+`-new` before a review step: `/rereview` checks your threads only, because the review that follows
+already covers the new code. Without it the same code would go through the agents, CodeRabbit and the
+second vendor twice.
 
 Every PR/MR appears in exactly one bucket; none is dropped from the report.
 
@@ -102,6 +106,10 @@ lock to its neighbour; rerun such a step with `--only <N>`, or the whole sweep w
 `NO_HEADLESS_RUNNER` — no `claude` on PATH (Codex, a bare shell). Then run the plan's steps yourself,
 one after another in this session, in the plan's order, and say in the report that the sweep ran
 sequentially. Do not fold several reviews into one pass to save time.
+
+**In Codex, always run the steps this way**, even with `claude` on PATH, and ignore `+panes`. `run` starts `claude -p`
+sessions: the review would run in Claude Code and its second vendor would be Codex, so a
+`vendor_model`/`vendor_effort` set for Claude would go to `codex exec`.
 
 Read the report files with `Read` — all of each, not the last screen.
 
@@ -153,8 +161,10 @@ posts or discards them. Nothing is carried over to the next sweep: it reads the 
   `--expected-head` is the head from the plan, not a fresh read: the helper refuses if the branch
   moved since the review, and skips lines that already carry a thread.
 - **Replies** go into the existing thread, one per thread.
-- **Resolves and approvals** — `/rereview <N> +resolve`, and `+approve` when the user confirmed the
-  approval. `/rereview` pins the approval to the head it verified; a refused approval because the
+- **Resolves and approvals** — `/rereview <N> -new +resolve` when only resolves were confirmed (the
+  sweep has just reviewed the new code), and `/rereview <N> +resolve +approve` when the user confirmed the
+  approval. `+approve` runs `/rereview`'s new-code pass once more (approval needs it, `-new` blocks it),
+  so an approval costs one more review. `/rereview` pins the approval to the head it verified; a refused approval because the
   branch moved means: do not approve. A thread to close that `/rereview` does not count as fixed (the
   answer holds; your finding was wrong) is resolved by the user's explicit word for that thread.
 

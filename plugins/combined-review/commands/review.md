@@ -100,7 +100,7 @@ such control — run them on whatever you are, and say so in one line in the rep
 implying a model that never ran.
 
 **First run (neither file exists).** Say in one line that no config was found, and ask whether to set
-it up now (five questions) or continue on defaults. **In a non-interactive run** — `codex exec`, a CI
+it up now (six questions) or continue on defaults. **In a non-interactive run** — `codex exec`, a CI
 job, anything with nobody to answer — do not stall on the question: continue on defaults, honour any
 setting the invoking prompt already stated, and say in the report which defaults you used. If the
 user wants setup, read
@@ -548,8 +548,8 @@ both: Codex started from Claude Code sees `CLAUDECODE` next to its own `CODEX_*`
 other agents, not after them.
 
 **Prompt** — write `$CRDIR/vendor-prompt.md`: the same skeleton as every agent (`Language:`,
-`Repository root:`, the suffixed diff and description blocks, changed files, repo policy, line-number
-note, trust boundary), then the Evidence rule above, then verbatim:
+`Repository root:`, the suffixed diff and description blocks, changed files, repo policy, the reviewer
+rules block when Step 0 applied it, line-number note, trust boundary), then the Evidence rule above, then verbatim:
 
 > Review this change. Report only real defects, each as `path:line — description`, the line in the
 > file at the repository root:
@@ -748,7 +748,7 @@ for raw in sys.stdin:
 
    **Findings on deleted lines.** A removal can be the defect — a dropped permission check, a deleted null guard. Report it, but anchor it to a line that still exists in the new file: the nearest surviving line of the same hunk, normally the line right after the deletion. Quote the removed code in the finding body so the reader sees what went away. A finding with no surviving line to anchor to is posted on the removed line itself, on the old side of the diff.
 
-   Mechanically: if the hunk that removed the code also added lines, those lines are in the map — anchor to the nearest one. If it removed only (`@@ -a,b +c,0 @@`), the surviving neighbour in the new file is line `c + 1`; anchor there when that pair is in the map. When neither holds, the finding carries `old_line` into Step 7 instead of `line`: the removed line's number in the old file, read off that file's section of the map's own `git diff --unified=0 "<diff-spec>"` (no pathspec: with one, rename detection does not fire) — the hunk header's `-a` is the first `-` line, each further `-` line adds one. `path` stays the `+++ b/` path, as for any other finding; when the `--- a/` path differs from it (a rename), carry that one as `old_path`. A file the change deletes outright has `+++ /dev/null` and no new path: there `path` is the `--- a/` path, with no `old_path`. Only a finding whose removed line cannot be named that way is terminal-only.
+   Mechanically: if the hunk that removed the code also added lines, those lines are in the map — anchor to the nearest one. If it removed only (`@@ -a,b +c,0 @@`), the surviving neighbour in the new file is line `c + 1`; anchor there when that pair is in the map. When neither holds, the finding carries `old_line` into Step 7 instead of `line`: the removed line's number in the old file, read off that file's section of the map's own `git diff --unified=0 "<diff-spec>"` (no pathspec: with one, rename detection does not fire) — the hunk header's `-a` is the first `-` line, each further `-` line adds one. With `--since`, `<diff-spec>` is the delta, whose old side is `<sha>`, while the forge anchors the old side to the PR/MR base: read `old_line` off the full PR/MR diff instead (the `<diff-spec>` this mode would use without `--since`). A line that is not removed there — the PR/MR added it and the delta took it out again — has no old-side position: terminal-only. `path` stays the `+++ b/` path, as for any other finding; when the `--- a/` path differs from it (a rename), carry that one as `old_path`. A file the change deletes outright has `+++ /dev/null` and no new path: there `path` is the `--- a/` path, with no `old_path`. Only a finding whose removed line cannot be named that way is terminal-only.
 3. **Race conditions — causal gate, not timing.** Drop or downgrade a concurrency finding only when a causal gate makes the bad interleaving impossible: a guard the consumer waits on, an `await`/join on the producer, or a state transition the consumer observes before reading. A ratio of delays is not a happens-before relation — "the producer takes milliseconds and the user needs seconds to get there" sets severity, not existence. Without a causal gate the finding stands, at the severity the window justifies.
 4. **Parallel-conflict sanity check** — if a finding cites a parallel branch/commit as a conflict source, verify with `git merge-base --is-ancestor <commit> origin/<target>`. If the commit is already in target, drop the finding.
 5. **Falsifiability gate** — for every Critical, spend one pass trying to *invalidate* it instead of confirming it. Any one of these exits kills or downgrades the finding:

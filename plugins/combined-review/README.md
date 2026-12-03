@@ -366,6 +366,13 @@ Every finding includes file path and line number:
   releases. 1.24.0 carries both: the second-vendor pass with `vendor_model`/`vendor_effort` next to
   `rules`, the `/rereview` new-code pass next to old-side (removed-line) threads, and `/review-sweep`
   / `/author-sweep`.
+- Where the two lines met: `/review-sweep` runs `/rereview -new` before a review step, so the new code
+  is reviewed once, not twice; the second vendor gets the reviewer rules; `/rereview` reads `rules`
+  and reports them; a stopped or timed-out sweep also kills the second vendor's own process group;
+  in Codex the sweep runs its steps in the session instead of `claude -p`.
+- `/review --since` takes `old_line` from the full PR/MR diff, the side the forge anchors to;
+  `/rereview` Step 4b counts a delta that only removed lines as new code, and no longer counts code
+  removed before your last review as new.
 
 ### 1.23.0
 

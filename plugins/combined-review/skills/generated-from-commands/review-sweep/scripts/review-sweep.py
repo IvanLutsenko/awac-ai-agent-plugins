@@ -43,17 +43,20 @@ def classify(pr):
         return "hold", f"{pr['files']} files changed - ask before reviewing", []
     seen, threads = pr["reviewed_sha"], pr["open_threads"]
     recheck = ["rereview"] if threads else []
+    # A review step follows: /rereview checks the threads only (-new), or its own new-code pass would
+    # review the same code the next step reviews.
+    then_review = ["rereview -new"] if threads else []
     if not seen:
         if pr["ball"] == "done":
             return "done", "", []
         if threads:
-            return "review", "your threads carry no commit to diff from - full review", recheck + ["review"]
+            return "review", "your threads carry no commit to diff from - full review", then_review + ["review"]
         return "review", "", ["review"]
     graph = {c["sha"]: c["parents"] for c in pr["commits"]}
     if seen == pr["head"]:
         new = []
     elif seen not in graph:
-        return "review", f"the head you reviewed ({seen[:8]}) is gone - rebase or force-push", recheck + ["review"]
+        return "review", f"the head you reviewed ({seen[:8]}) is gone - rebase or force-push", then_review + ["review"]
     else:
         new = unseen(graph, seen)
     # A merge of the target brings in commits that are not the PR's own, so the forge leaves them out
@@ -63,7 +66,7 @@ def classify(pr):
     # parent if this ever hides real code.
     own = [c for c in new if len(c["parents"]) < 2 or any(p in graph for p in c["parents"][1:])]
     if own:  # whoever's turn the forge says it is: pushed code that nobody read is yours to read
-        return "delta", f"{len(own)} new commits since {seen[:8]}", recheck + [f"review --since {seen}"]
+        return "delta", f"{len(own)} new commits since {seen[:8]}", then_review + [f"review --since {seen}"]
     merges = f"only merges since {seen[:8]}: {len(new)}" if new else ""
     if pr["ball"] == "author":
         if pr["answered"]:
@@ -297,11 +300,44 @@ def kill_tree(proc):
     if os.name == "nt":
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
     else:
+        # The second vendor runs in a process group of its own (vendor-run.py), and a SIGKILL leaves its
+        # cleanup handler no chance: kill every group the session's descendants are in. The session is
+        # stopped first, so nothing new starts between the listing and the kill.
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+            os.killpg(proc.pid, signal.SIGSTOP)
+        except (ProcessLookupError, PermissionError):
             pass
+        for group in {proc.pid} | descendant_groups(proc.pid):
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
     proc.wait()
+
+
+def descendant_groups(pid):
+    """Process groups of everything below pid, except our own."""
+    try:
+        r = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True)
+    except OSError as e:
+        r = None
+        why = str(e)
+    if r is None or r.returncode:
+        why = why if r is None else f"ps exited {r.returncode}: {r.stderr.strip()}"
+        # the session's own group is still killed by the caller
+        print(f"cannot list processes ({why}); only the session's own process group is killed", file=sys.stderr)
+        return set()
+    rows = r.stdout
+    procs = [tuple(map(int, r.split())) for r in rows.splitlines()
+             if len(r.split()) == 3 and all(x.isdigit() for x in r.split())]
+    children, found, todo = {}, set(), [pid]
+    for p, pp, g in procs:
+        children.setdefault(pp, []).append((p, g))
+    while todo:
+        for p, g in children.get(todo.pop(), []):
+            found.add(g)
+            todo.append(p)
+    return found - {os.getpgrp()}
 
 
 def run_item(item, outdir, timeout, claude):

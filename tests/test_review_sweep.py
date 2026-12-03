@@ -43,7 +43,7 @@ class ClassifyTest(unittest.TestCase):
         self.check("delta", ["review --since h1"], reviewed_sha="h1")
 
     def test_delta_rechecks_my_threads_first(self):
-        self.check("delta", ["rereview", "review --since h1"], reviewed_sha="h1", open_threads=2)
+        self.check("delta", ["rereview -new", "review --since h1"], reviewed_sha="h1", open_threads=2)
 
     def test_approval_does_not_cover_commits_pushed_after_it(self):
         self.check("delta", ["review --since h1"], reviewed_sha="h1", ball="done")
@@ -67,14 +67,14 @@ class ClassifyTest(unittest.TestCase):
 
     def test_reviewed_head_gone_means_full_review(self):
         self.check("review", ["review"], reviewed_sha="gone")
-        self.check("review", ["rereview", "review"], reviewed_sha="gone", open_threads=1)
+        self.check("review", ["rereview -new", "review"], reviewed_sha="gone", open_threads=1)
 
     def test_waiting_on_author(self):
         self.check("waiting", [], ball="author", reviewed_sha="h2", open_threads=3)
 
     def test_push_while_waiting_on_author_is_still_reviewed(self):
         """GitLab keeps `requested_changes` after a push; unread code is not 'waiting'."""
-        self.check("delta", ["rereview", "review --since h1"], ball="author", reviewed_sha="h1", open_threads=1)
+        self.check("delta", ["rereview -new", "review --since h1"], ball="author", reviewed_sha="h1", open_threads=1)
 
     def test_reply_while_waiting_is_read(self):
         self.check("rereview", ["rereview"], ball="author", reviewed_sha="h2", open_threads=3, answered=1)
@@ -105,7 +105,7 @@ class GithubTest(unittest.TestCase):
         """Thread opened on h1, author pushed h2, I replied in the thread: h2 is still unreviewed."""
         got = self.norm(threads=[thread("me", "me", sha="h1")])
         self.assertEqual(got["reviewed_sha"], "h1")
-        self.assertEqual(M.classify(got)[2], ["rereview", "review --since h1"])
+        self.assertEqual(M.classify(got)[2], ["rereview -new", "review --since h1"])
 
     def test_someone_elses_thread_is_not_mine(self):
         got = self.norm(threads=[thread("other", "me")])
@@ -219,6 +219,29 @@ class RunTest(unittest.TestCase):
             time.sleep(2.5)
             self.assertTrue(status.startswith("failed (no result"))
             self.assertFalse(marker.exists())
+
+    def test_timeout_kills_a_process_group_the_session_started(self):
+        # the second vendor runs in its own session (vendor-run.py): killing the session's group misses it
+        with tempfile.TemporaryDirectory() as d:
+            started, marker = Path(d) / "started", Path(d) / "survived"
+            fake = Path(d) / "claude"
+            spawn = (f"import subprocess; subprocess.Popen(['sh', '-c', 'touch {started}; sleep 2; touch {marker}'],"
+                     f" start_new_session=True).wait()")
+            fake.write_text(f"#!/bin/sh\n{sys.executable} -c \"{spawn}\"\nsleep 30\n")
+            fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+            item = {"number": 7, "ref": "7", "head": "h", "steps": ["/combined-review:review 7"]}
+            status = M.run_item(item, Path(d), 1, str(fake))["results"][0]["status"]
+            time.sleep(2.5)
+            self.assertTrue(status.startswith("failed (no result"))
+            self.assertTrue(started.exists())
+            self.assertFalse(marker.exists())
+
+    def test_no_ps_still_kills_the_session(self):
+        with mock.patch.object(M.subprocess, "run", side_effect=FileNotFoundError("ps")):
+            self.assertEqual(M.descendant_groups(1), set())
+        failed = mock.Mock(returncode=1, stdout="", stderr="ps: denied")
+        with mock.patch.object(M.subprocess, "run", return_value=failed):
+            self.assertEqual(M.descendant_groups(1), set())
 
     def test_stopped_sweep_starts_no_further_step(self):
         M.STOP.set()

@@ -60,7 +60,7 @@ Stop here.
 5. **Voice for posted threads** — empty (default: threads carry the agents' wording) or a path to a
    file describing how the user writes review comments, e.g. `~/.claude/skills/my-voice/SKILL.md`.
    Only `+threads` uses it. Personal by nature — put it in the user-level file, not a shared project one.
-5. **Reviewer rules** — empty (default) or a path to a file of review rules kept outside the repo:
+6. **Reviewer rules** — empty (default) or a path to a file of review rules kept outside the repo:
    limits stricter than the linter, conventions the repo policy doesn't carry. `~/…` or absolute, and
    outside the repository (`git rev-parse --show-toplevel`) — `/review` refuses a relative path or a file
    inside the checkout. Per-project rules can go to `--project`, but only while that file is untracked
@@ -72,7 +72,7 @@ The agents themselves have no setting: all five run on every review. If the user
 off, say that the roster is fixed on purpose — which agent pays off changes per diff — and that
 `model` is the lever for cost.
 
-Accept the defaults without ceremony if the user says so — the answer to all five can be «defaults».
+Accept the defaults without ceremony if the user says so — the answer to all six can be «defaults».
 
 ## Step 3 — Write
 
@@ -87,6 +87,9 @@ shows every key; drop the ones left at their default:
 language: system
 model: sonnet
 coderabbit: auto
+second_vendor: auto
+vendor_model: gpt-6.2-sol
+vendor_effort: medium
 voice: ~/.claude/skills/my-voice/SKILL.md
 rules: ~/.config/review-rules/my-team.md
 ---
