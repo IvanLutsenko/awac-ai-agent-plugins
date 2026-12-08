@@ -2,7 +2,7 @@
 
 Multi-agent code review with CodeRabbit CLI integration.
 
-**Version:** 1.24.0
+**Version:** 1.24.1
 
 ---
 
@@ -358,6 +358,14 @@ Every finding includes file path and line number:
 ---
 
 ## Changelog
+
+### 1.24.1
+
+- **Thread posting ends on the PR/MR author.** `post-gitlab-mr-threads.py` and
+  `post-github-pr-threads.py` print `Name (@login) · URL` as their last stdout line (login alone when
+  the forge returns no name, nothing when there is no author), after the "branch moved while posting"
+  warning too. `/review` Step 7 ends the post-threads message on that line, after the skips, so a
+  review in a side pane ends on who receives the threads.
 
 ### 1.24.0
 

@@ -138,7 +138,10 @@ Multi-agent code review with CodeRabbit CLI integration. 5 specialized agents �
 /author-sweep                              # Every open PR/MR you authored: fixes and replies owed
 ```
 
-**Status:** ✅ Production Ready | **Version:** 1.24.0
+**Status:** ✅ Production Ready | **Version:** 1.24.1
+
+**What's New in 1.24.1:**
+- Thread posting ends on the PR/MR author line (`Name (@login) · URL`), and so does the post-threads summary.
 
 **What's New in 1.24.0:**
 - One line again: the `next` line (1.20.0 sweeps, 1.22.0, 1.23.0) and the `main` line (1.18.0–1.21.1) shipped in parallel; 1.24.0 carries both — second vendor and `rules`, `/rereview` new-code pass and removed-line threads, `/review-sweep` and `/author-sweep`.
