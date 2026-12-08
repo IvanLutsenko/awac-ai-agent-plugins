@@ -162,6 +162,44 @@ class PostGitlabMrThreadsTest(unittest.TestCase):
         ]
         self.assertEqual(len(post_calls), 1)
 
+    def test_last_line_names_the_mr_author(self):
+        module = load_module()
+        base = make_glab_api(ANALYZED_SHA)
+
+        def fake(path, **kw):
+            if path.endswith("/merge_requests/1"):
+                return json.dumps({
+                    "diff_refs": {"base_sha": "b", "start_sha": "s", "head_sha": ANALYZED_SHA},
+                    "author": {"name": "Jane Doe", "username": "jdoe"},
+                    "web_url": "https://gitlab.example/g/p/-/merge_requests/1",
+                }), ""
+            return base(path, **kw)
+
+        out = io.StringIO()
+        argv = ["post-gitlab-mr-threads.py", "--repo", "group/project", "--mr", "1",
+                "--threads", str(self.threads_file), "--expected-head", ANALYZED_SHA]
+        with patch.object(module, "glab_api", side_effect=fake), patch("sys.argv", argv), \
+                redirect_stdout(out), self.assertRaises(SystemExit):
+            module.main()
+        self.assertEqual(out.getvalue().splitlines()[-1],
+                         "Jane Doe (@jdoe) · https://gitlab.example/g/p/-/merge_requests/1")
+
+    def test_author_without_a_name_is_the_login(self):
+        module = load_module()
+        mr = {"author": {"username": "jdoe"}, "web_url": "https://gitlab.example/mr/1"}
+        self.assertEqual(module.author_line(mr), "@jdoe · https://gitlab.example/mr/1")
+
+    def test_mr_without_an_author_prints_no_author_line(self):
+        module = load_module()
+        self.assertEqual(module.author_line({"author": None, "web_url": "u"}), "")
+        out = io.StringIO()
+        argv = ["post-gitlab-mr-threads.py", "--repo", "group/project", "--mr", "1",
+                "--threads", str(self.threads_file), "--expected-head", ANALYZED_SHA]
+        with patch.object(module, "glab_api", side_effect=make_glab_api(ANALYZED_SHA)), \
+                patch("sys.argv", argv), redirect_stdout(out), self.assertRaises(SystemExit):
+            module.main()
+        self.assertTrue(out.getvalue().splitlines()[-1].startswith("--- "))
+
     def test_own_thread_on_the_same_line_is_not_posted_again(self):
         module = load_module()
         existing = [make_discussion("d1", "foo.py", 3, "me")]

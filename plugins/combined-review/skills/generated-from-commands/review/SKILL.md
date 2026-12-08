@@ -969,6 +969,10 @@ gh api -X POST "repos/<owner>/<repo>/pulls/<number>/comments/<comment_id>/replie
 ```
 If the finding only restates what's already in the thread, drop it and say nothing.
 
+End the whole post-threads message — after the skips — on the author line, as the report ends. The
+helper prints it as its last stdout line (`Name (@login) · URL`): copy it as is. No such line (the
+forge returned no author) → use the one from Step 6.
+
 ## Codex differences
 
 - Codex cannot choose a model per sub-agent: run them on the current model and say so in the report instead of naming a model that never ran.

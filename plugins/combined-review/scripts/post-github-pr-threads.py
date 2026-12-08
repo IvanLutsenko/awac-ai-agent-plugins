@@ -109,12 +109,35 @@ def decode_pages(out):
     return items
 
 
-def get_head_sha(repo, pr):
+def get_pr(repo, pr):
     out, err = gh_api(f"repos/{repo}/pulls/{pr}")
     try:
-        return json.loads(out)["head"]["sha"]
+        data = json.loads(out)
+        data["head"]["sha"]
+        return data
     except Exception:
         sys.exit(f"cannot read head.sha for {repo}#{pr}: {(out + err)[:300]}")
+
+
+def get_head_sha(repo, pr):
+    return get_pr(repo, pr)["head"]["sha"]
+
+
+def author_line(pr):
+    """`Name (@login) · URL` - the last line of the run, so the summary the user reads
+    names who receives the threads. The PR carries only the login; the name is one more
+    read, and the login alone when it fails or the profile has no name."""
+    login = (pr.get("user") or {}).get("login")
+    if not login:
+        return ""
+    name = None
+    out, _ = gh_api(f"users/{login}")
+    try:
+        name = json.loads(out).get("name")
+    except Exception:
+        pass
+    who = f"{name} (@{login})" if name else f"@{login}"
+    return f"{who} · {pr.get('html_url', '')}".rstrip(" ·")
 
 
 def get_review_comments(repo, pr):
@@ -250,7 +273,8 @@ def main():
 
     threads = json.load(open(a.threads))
     anchors = resolve_anchors(threads)
-    head_sha = get_head_sha(a.repo, a.pr)
+    pr = get_pr(a.repo, a.pr)
+    head_sha = pr["head"]["sha"]
 
     if head_sha != a.expected_head:
         sys.exit(
@@ -280,12 +304,17 @@ def main():
     # reporting a clean run: the threads are anchored to a revision nobody reviews
     # any more. Checking once here costs one request; checking per thread doubles
     # the whole run for a window of seconds.
-    if tried and get_head_sha(a.repo, a.pr) != head_sha:
-        sys.exit(
+    moved = bool(tried) and get_head_sha(a.repo, a.pr) != head_sha
+    if moved:
+        print(
             f"branch moved while posting: the {tried} thread(s) above are anchored to "
-            f"{head_sha}, which is no longer the head - re-run the review"
+            f"{head_sha}, which is no longer the head - re-run the review",
+            file=sys.stderr,
         )
-    sys.exit(0 if ok == tried else 1)
+    # Last, after the moved warning too: the summary the user reads ends on it.
+    if line := author_line(pr):
+        print(line)
+    sys.exit(1 if moved or ok != tried else 0)
 
 
 if __name__ == "__main__":

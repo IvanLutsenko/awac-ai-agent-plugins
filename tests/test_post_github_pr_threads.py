@@ -138,6 +138,69 @@ class PostGithubPrThreadsTest(unittest.TestCase):
         self.assertEqual(sent["commit_id"], ANALYZED_SHA)
         self.assertNotIn("position", sent)
 
+    def test_last_line_names_the_pr_author(self):
+        module = load_module()
+        base = make_gh_api(ANALYZED_SHA)
+
+        def fake(path, **kw):
+            if path == "users/jdoe":
+                return json.dumps({"name": "Jane Doe"}), ""
+            if path.endswith("/pulls/1"):
+                return json.dumps({"head": {"sha": ANALYZED_SHA}, "user": {"login": "jdoe"},
+                                   "html_url": "https://github.com/o/r/pull/1"}), ""
+            return base(path, **kw)
+
+        out = io.StringIO()
+        with patch.object(module, "gh_api", side_effect=fake), redirect_stdout(out):
+            self.run_main(module)
+        self.assertEqual(out.getvalue().splitlines()[-1],
+                         "Jane Doe (@jdoe) · https://github.com/o/r/pull/1")
+
+    def test_author_without_a_profile_name_is_the_login(self):
+        module = load_module()
+        pr = {"user": {"login": "jdoe"}, "html_url": "https://github.com/o/r/pull/1"}
+        with patch.object(module, "gh_api", return_value=(json.dumps({"name": None}), "")):
+            self.assertEqual(module.author_line(pr), "@jdoe · https://github.com/o/r/pull/1")
+
+    def test_author_name_read_that_fails_falls_back_to_the_login(self):
+        module = load_module()
+        pr = {"user": {"login": "jdoe"}, "html_url": "https://github.com/o/r/pull/1"}
+        with patch.object(module, "gh_api", return_value=("", "HTTP 404")):
+            self.assertEqual(module.author_line(pr), "@jdoe · https://github.com/o/r/pull/1")
+
+    def test_pr_without_an_author_prints_no_author_line(self):
+        module = load_module()
+        with patch.object(module, "gh_api") as mock_api:
+            self.assertEqual(module.author_line({"user": None, "html_url": "u"}), "")
+        mock_api.assert_not_called()
+        out = io.StringIO()
+        with patch.object(module, "gh_api", side_effect=make_gh_api(ANALYZED_SHA)), \
+                redirect_stdout(out):
+            self.run_main(module)
+        self.assertTrue(out.getvalue().splitlines()[-1].startswith("--- "))
+
+    def test_author_line_stays_last_when_the_branch_moved_while_posting(self):
+        module = load_module()
+        heads = iter([ANALYZED_SHA, "newer"])
+        base = make_gh_api(ANALYZED_SHA)
+
+        def fake(path, **kw):
+            if path == "users/jdoe":
+                return json.dumps({"name": "Jane Doe"}), ""
+            if path.endswith("/pulls/1"):
+                return json.dumps({"head": {"sha": next(heads)}, "user": {"login": "jdoe"},
+                                   "html_url": "https://github.com/o/r/pull/1"}), ""
+            return base(path, **kw)
+
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(module, "gh_api", side_effect=fake), redirect_stdout(out), \
+                patch("sys.stderr", err):
+            exc = self.run_main(module)
+        self.assertEqual(exc.code, 1)
+        self.assertIn("branch moved while posting", err.getvalue())
+        self.assertEqual(out.getvalue().splitlines()[-1],
+                         "Jane Doe (@jdoe) · https://github.com/o/r/pull/1")
+
     def test_own_thread_on_the_same_line_is_not_posted_again(self):
         module = load_module()
         existing = [make_comment(7, "foo.py", 3, "me")]

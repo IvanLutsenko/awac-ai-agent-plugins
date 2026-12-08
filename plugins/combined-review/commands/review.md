@@ -962,3 +962,7 @@ gh api -X POST "repos/<owner>/<repo>/pulls/<number>/comments/<comment_id>/replie
   -f body="..."
 ```
 If the finding only restates what's already in the thread, drop it and say nothing.
+
+End the whole post-threads message — after the skips — on the author line, as the report ends. The
+helper prints it as its last stdout line (`Name (@login) · URL`): copy it as is. No such line (the
+forge returned no author) → use the one from Step 6.

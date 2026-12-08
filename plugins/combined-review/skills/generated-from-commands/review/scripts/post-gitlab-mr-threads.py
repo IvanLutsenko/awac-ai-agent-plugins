@@ -98,12 +98,25 @@ def glab_api(path, method=None, headers=None, input_file=None, paginate=False):
     return r.stdout, r.stderr
 
 
-def get_diff_refs(proj, mr):
+def get_mr(proj, mr):
     out, err = glab_api(f"projects/{proj}/merge_requests/{mr}")
     try:
-        return json.loads(out)["diff_refs"]
+        data = json.loads(out)
+        data["diff_refs"]["head_sha"]
+        return data
     except Exception:
         sys.exit(f"cannot read diff_refs for {proj}!{mr}: {(out + err)[:300]}")
+
+
+def author_line(mr):
+    """`Name (@login) · URL` - the last line of the run, so the summary the user reads
+    names who receives the threads. Login alone when the forge returns no name."""
+    author = mr.get("author") or {}
+    login, name = author.get("username"), author.get("name")
+    if not login:
+        return ""
+    who = f"{name} (@{login})" if name else f"@{login}"
+    return f"{who} · {mr.get('web_url', '')}".rstrip(" ·")
 
 
 def get_discussions(proj, mr):
@@ -271,7 +284,8 @@ def main():
     proj = a.repo if a.repo.isdigit() else quote(a.repo, safe="")
     threads = json.load(open(a.threads))
     anchors = resolve_anchors(threads)
-    refs = get_diff_refs(proj, a.mr)
+    mr = get_mr(proj, a.mr)
+    refs = mr["diff_refs"]
 
     if refs["head_sha"] != a.expected_head:
         sys.exit(
@@ -296,6 +310,8 @@ def main():
         print(f"[{'OK ' if good else 'ERR'}] {short} -> {msg}")
         ok += 1 if good else 0
     print(f"--- {ok}/{tried} inline threads posted, {skipped} skipped as already covered ---")
+    if line := author_line(mr):
+        print(line)
     sys.exit(0 if ok == tried else 1)
 
 
