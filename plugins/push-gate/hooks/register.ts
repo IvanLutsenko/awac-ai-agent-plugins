@@ -78,31 +78,47 @@ async function question($: EngineInterface, command: string): Promise<string> {
   ].join('\n')
 }
 
-// Up to 10 minutes, $.process.run's ceiling: a push over a slow link, gh pr create.
-const RUN_MS = 10 * 60 * 1000
+// Where a confirmed call's id is left for the PreToolUse guard, one file per call,
+// under the person's home: a shared /tmp lets another local user plant or block marks.
+// Mirror: CONFIRMED_DIR in ~/.claude/hooks/bash-footgun-guard.sh; keep in step.
+async function confirmedDir($: EngineInterface): Promise<string> {
+  const home = (await $.process.run(['printenv', 'HOME'], { timeoutMs: 3000 })).stdout.trim()
+  if (home === '') throw new Error('HOME is not set')
+  return `${home}/.claude/push-gate`
+}
 
-// The mod asks in tool.call and, on the click, runs the command itself and
-// answers with its output in place of next: PreToolUse and tool.check never
-// see a confirmed push, so a PreToolUse guard that denies every push stays
-// the backstop for sessions without the mod. Lifting that deny in tool.check
-// stopped working once a managed tier hook there began handing the event past
-// the user tier (CC 2.1.308). The click is the decision; nothing to forge.
-// ponytail: runs in the session's cwd under bash, not the Bash tool's shell;
-// a `cd` the model ran earlier in the Bash tool does not carry over.
+// The mod asks in tool.call and, on the click, leaves the call's tool_use_id in
+// confirmedDir and lets the call go on as the Bash tool's own. The PreToolUse
+// guard that denies every push lets one through only if its id is there, and
+// removes it. The mark is not a secret: a sibling call can read an id from the
+// transcript and plant it, but that call still meets this dialog while the mod is
+// loaded. A mod cannot lift a settings hook's deny itself: in Claude Code 2.1.340
+// the managed tier passes tool.check and classic.PreToolUse past user mods, and
+// $.process.run refuses to repeat a Bash call that is not allowed.
 export const register: Register = on => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (!needsConfirm(e.command)) return next(e)
     if (e.command.length > MAX_SHOWN) {
       return { deny: `push-gate: the command is longer than ${MAX_SHOWN} characters and cannot be shown whole; split it.` }
     }
+    const id = e.tool_use_id
+    if (id === undefined || !/^[\w-]+$/.test(id)) return { deny: 'push-gate: this call has no id to confirm it by; push refused.' }
 
     const answer = await $.ui.ask(await question($, e.command), { options: [PUSH, 'Отмена'], header: 'push-gate' })
     if (answer !== PUSH) return { deny: 'The person declined this push in the push-gate dialog.' }
 
-    const run = await $.process.run(['bash', '-c', e.command], { cwd: await $.session.cwd(), timeoutMs: RUN_MS })
-    const exit = run.exitCode === 0 ? '' : `${run.stderr === '' ? '' : '\n'}Exit code ${run.exitCode}`
-    return { result: { stdout: run.stdout, stderr: run.stderr + exit, interrupted: false } }
-  }).catch(($, e, next) =>
-    next.called ? next(e) : { deny: 'push-gate could not ask the person or run the push; push refused.' },
-  )
+    const mark = `${await confirmedDir($)}/${id}`
+    await $.fs.write(mark, '')
+    try {
+      return await next(e)
+    } finally {
+      // The guard removes it as it lets the call through; this covers a call refused before that.
+      await $.fs.remove(mark).catch(() => undefined)
+    }
+  }).catch(($, e, next) => ({
+    // Never next(e) again: a push that ran, then failed, must not run twice.
+    deny: next.called
+      ? `push-gate: the confirmed push failed; it may have run (${next.error.kind}: ${next.error.message ?? 'no message'}).`
+      : `push-gate could not ask the person; push refused (${next.error.kind}: ${next.error.message ?? 'no message'}).`,
+  }))
 }

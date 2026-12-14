@@ -2,7 +2,13 @@
 
 Asks before every `git push` the model runs. The question is Claude Code's own AskUserQuestion dialog: the full command, the repository, the branch and its upstream, how many commits go, and a warning for a force push or a protected branch (`release`, `master`, `main`). A click on «Пушить» lets that one call run. «Отмена», a typed answer, Esc or a session with no one to ask (`claude -p`) refuse it, and the model reads why.
 
-Version: 0.2.0
+Version: 0.3.0
+
+## What's New in 0.3.0
+
+- Pushes work again on Claude Code 2.1.340. The mod no longer runs the confirmed command: the engine now refuses `$.process.run` of a Bash call that is not allowed, and it passes `tool.check` and `classic.PreToolUse` past user mods, so a mod cannot lift a settings hook's deny. Instead, on the click the mod leaves the call's `tool_use_id` in `~/.claude/push-gate/`, lets the call run as the Bash tool's own, and the PreToolUse guard lets through only a push whose id is there, removing it.
+- The guard below changed: update yours, or every push stays denied.
+- A failure now says why: the refusal carries the hook's error.
 
 ## What's New in 0.2.0
 
@@ -37,21 +43,26 @@ Version: 0.2.0
 
 ## Pairing with a PreToolUse guard
 
-Alone, the mod refuses every push the person did not confirm. It is not a wall, though: a push from a script file, a git hook, an API call or another agent never passes through it. For a guard that also holds when mods are off (`--safe-mode`) or the mod is not installed, deny every push in a PreToolUse hook in `settings.json`:
+Alone, the mod refuses every push the person did not confirm. It is not a wall, though: a push from a script file, an interpreter (`python3 -c`), a git hook, an API call or another agent never passes through it. The guard below catches a plain `git push` the mod missed, for example when mods are off (`--safe-mode`): it denies every push in a PreToolUse hook in `settings.json`, except the one call the mod confirmed:
 
 ```bash
+IN=$(cat)
+CMD=$(printf '%s' "$IN" | jq -r '.tool_input.command // empty')
 # Same rule as GIT_PUSH in hooks/register.ts; keep the two in step.
 read -r PUSH_RE <<'RE'
 (^|[^[:alnum:]_.-])git(([[:space:]]+(-C|-c|--git-dir|--work-tree|--namespace)([[:space:]]+|=)("[^"]*"|'[^']*'|[^[:space:]]+)|[[:space:]]+--?[[:alnum:]_-]+(=[^[:space:]]*)?))*[[:space:]]+["']?push([[:space:];&|)"']|$)|(^|[^[:alnum:]_.-])git[[:space:]]([^;&|]*[[:space:]])?-c[[:space:]]*alias\.
 RE
 if printf '%s\n' "$CMD" | awk '{ if (sub(/\\$/, "")) printf "%s ", $0; else print }' | grep -qE "$PUSH_RE"; then
+  # The mod's mark for this very call: used once.
+  ID=$(printf '%s' "$IN" | jq -r '.tool_use_id // empty')
+  case "$ID" in *[!A-Za-z0-9_-]*|'') ;; *) rm "$HOME/.claude/push-gate/$ID" 2>/dev/null && exit 0 ;; esac
   deny 'Push only through the push-gate dialog.'
 fi
 ```
 
 A guard with a coarser rule than the mod's denies pushes the mod never asks about; a finer one lets them through unasked.
 
-The mod does not lift that deny: on the click it runs the confirmed command itself and answers the call with its output, so PreToolUse and `tool.check` never see that one call, and the guard keeps denying every other push. The approval is the click itself, so there is nothing the model could write to forge it. The cost: a confirmed push runs outside the permission system, the auto mode classifier and any managed `tool.check` hook included; the click is the decision.
+The click is the decision while the mod is loaded: every push it sees meets the dialog first, whatever marks exist. The mark only tells the guard which call was confirmed, and it is not a secret: a model that can run Bash can read a later call's id from the transcript and plant its mark. Without the mod, that gets a plain `git push` past the guard. That is no new hole, since an interpreter gets past any command-line guard anyway.
 
 The server is the real boundary: protect the branches that matter (no force push, no deletion) on GitHub or GitLab.
 

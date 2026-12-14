@@ -11,7 +11,7 @@
 - **plugin-cross-port** (v0.13.1) — Bidirectional CC ↔ Codex plugin conversion (agents → standalone Codex skills)
 - **auto-theme** (v1.1.3) — Syncs Claude Code + Codex themes with macOS light/dark; bundles gruvbox-light / sunset-drive
 - **nyan-progress** (v0.1.1) — Nyan Cat + full-width rainbow over the turn spinner (mod: function hooks); `/nyan gif|pixel|dots`
-- **push-gate** (v0.2.0) — Confirms every git push in a native dialog (mod: function hooks); runs the confirmed command itself, past a PreToolUse guard
+- **push-gate** (v0.3.0) — Confirms every git push in a native dialog (mod: function hooks); marks the confirmed call for a PreToolUse guard that denies every other push
 - **talk-deck** (v0.6.1) — Talk decks on top of the Craft skill: holiday theme per talk, themed Harold, `/deck-new`, `/deck-harold`, `/deck-pdf` (`--into` a repo with a share link), `/deck-google-slides`, `/deck-review`, `/deck-rehearse`, `/deck-publish`, static check hook
 
 ## Plugin Structure
