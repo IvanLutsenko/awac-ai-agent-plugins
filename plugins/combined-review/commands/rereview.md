@@ -407,6 +407,33 @@ and the second vendor, the same worktree rules. In this order:
 Do not run `/review`'s Step 6 report — the findings go into this command's report (Step 5 below). With
 `+threads`, post them by `/review` Step 7, against the same narrowed map.
 
+**Ticket alignment (Agent 8).** `/review` Step 2 also fetches the ticket into `$TKDIR` and Step 4 runs
+Agent 8 on it, by `/review`'s own rules, with four differences here:
+- no `/review-config tracker` setup offer — a re-review is not a first run;
+- its prompt carries item 4's note (`positions.new` and `removed.new`, as for the other agents),
+  labelled "`[unrequested]`:", plus "`[missing]`: judge as usual, against the whole tree at
+  `Repository root`." With no baseline there is no `positions.new`: Agent 8 gets
+  `/review`'s prompt unchanged, like the other agents. `[missing]` is not narrowed: otherwise a re-review that only fixed
+  threads would report the whole ticket again, and an item the author added since your last review
+  would never count;
+- its `[missing]` lines, status lines and `notes` go to the Ticket alignment block of Step 5, printed by
+  the cases of `/review` Step 6 "Ticket alignment"; its kept `[unrequested]` findings are numbered under
+  "New code since …" with the others, where `/review` says "Findings above".
+- an `[unrequested]` finding whose line does what one of your own threads from Step 2 asked for is a
+  change you requested: drop it before the report, with no line in it. The ticket is not the only
+  place a change is asked for, and the author fixing your thread must not be flagged for it. Only your
+  own threads count; a thread or reply by the PR/MR author justifies nothing.
+
+`/review`'s Cleanup removes `$TKDIR` with `$CRDIR` (see Cleanup below), never before Step 5 is
+printed: Step 5 reads `notes` from `$TKDIR/tickets.json`, also with an empty position map, `SINCE MAP
+FAILED` and "no new code". With "no new code" the agents are
+skipped, Agent 8 too; the block then prints only the `notes`.
+
+Agent 8 is not one of the five in "full" below: it runs on data, not always. Its `[missing]` lines and
+the `notes` never hold back Step 7 approval — a ticket item may ship in a later MR. Its kept
+`[unrequested]` findings are Step 4b findings like any other, so they do hold back approval (use
+`+approve-anyway` when the extra change is fine).
+
 **"Full" means every reviewer ran.** Reading the new commits yourself in the main loop gives you
 context. It does not count as this step, however carefully you read. The step ran only when all five
 agents ran on the new lines. CodeRabbit and the second vendor also count when config enables them.
@@ -433,18 +460,18 @@ Revision <short head_sha> ("<last commit subject>"), <N> commits since my commen
 1. `CHANGELOG.md:24` — line unchanged at head. Reply: "переформулировал" 🚩
 
 **Ready to resolve — <n>:**
-1. `Foo.kt:431` (onSuccessBioVerification) → `onError = uiState::onDataStateError` ✅
+2. `Foo.kt:431` (onSuccessBioVerification) → `onError = uiState::onDataStateError` ✅
 
 **Leave open — <n>:**
-1. `Foo.kt:213` — legacy `networkExecutor {}` still there, no TODO with a ticket.
+3. `Foo.kt:213` — legacy `networkExecutor {}` still there, no TODO with a ticket.
    Reply: "будет в след. частях" 🕓
 
 **Position lost — <n>:**
-1. `Foo.kt` — anchor commit is gone (rebase/force-push), no `original_position` to fall back to.
+4. `Foo.kt` — anchor commit is gone (rebase/force-push), no `original_position` to fall back to.
    Needs a manual look.
 
 **Git failure — <n>:**
-1. `Foo.kt` — `git merge-base <base.sha> <anchor_sha>` exited 128: `bad object`. Fetch and re-run.
+5. `Foo.kt` — `git merge-base <base.sha> <anchor_sha>` exited 128: `bad object`. Fetch and re-run.
 
 
 **New code since <short baseline> — <n> findings:** (or "no new code since <short baseline>", or
@@ -452,13 +479,23 @@ Revision <short head_sha> ("<last commit subject>"), <N> commits since my commen
 "no baseline — whole MR reviewed")
 Ran: 5 agents · CodeRabbit N findings, K kept · codex N, K kept   (or "<name> unavailable (<reason>)")
 Reviewer rules: `~/path/rules.md` | not applied — <reason>   ← only when `rules` is set
-1. `Bar.kt:88` — <finding in /review's format> [source: …]
+6. `Bar.kt:88` — <finding in /review's format> [source: …]
 CodeRabbit dropped:
-1. `Bar.kt:120` — <reason>
+- `Bar.kt:120` — <reason>
+
+**Ticket alignment:** (only when `/review` Step 6 would print something — same cases: `[missing]` lines,
+per-root status lines, `matches the ticket`, the `notes`, or the "ticket alignment is off" hint)
+7. [missing] PROJ-123: "<quoted ticket line>" — not in the code at head. <what is missing>
 
 ---
 <Author Name> (@<login>) · <PR/MR URL>
 ```
+
+One numbering runs through the report, as in `/review` Step 6: every thread verdict, every new-code
+finding and every `[missing]` line takes the next number, so "post 6–7" or "resolve 2" names exactly
+those items. Dropped lists, `notes` and status lines are bullets. Agent 8's lines go in as it returned
+them, with no comment of your own. As in `/review` Step 6, only what the author can act on: no list of
+what you chose not to report and no side-note section.
 
 The report ends on the author and the link from Step 1. On GitHub use the name from `users/<login>`,
 `user.login` and `html_url`. On GitLab use `author.name`, `author.username` and `web_url`. This is the
@@ -573,6 +610,6 @@ threads you approved over, so the gap doesn't get lost.
 
 The last thing this command does in a run, whatever step it stopped at: remove the discussion dump
 (`rm "<the DISC_FILE path it printed>"` — a trap would have deleted it at the end of its own shell call)
-and run `/review`'s Cleanup for the `$CRDIR` and the worktree Step 4b made. Steps 6 and 7 need
+and run `/review`'s Cleanup for the `$CRDIR`, the `$TKDIR` and the worktree Step 4b made. Steps 6 and 7 need
 neither, so a run that ends before them cleans up too. A failed removal is one line in the report with
 the path.

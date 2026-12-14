@@ -138,10 +138,14 @@ Multi-agent code review with CodeRabbit CLI integration. 5 specialized agents �
 /author-sweep                              # Every open PR/MR you authored: fixes and replies owed
 ```
 
-**Status:** ✅ Production Ready | **Version:** 1.24.1
+**Status:** ✅ Production Ready | **Version:** 1.25.0
 
-**What's New in 1.24.1:**
-- Thread posting ends on the PR/MR author line (`Name (@login) · URL`), and so does the post-threads summary.
+**What's New in 1.25.0:**
+- Opt-in Agent 8, ticket alignment: finds the Jira key in the branch, title or commits, reads the ticket and its parents, and reports what the diff misses (`missing`) or adds beyond the ticket (`unrequested`). Off until you run `/review-config tracker`; a failed fetch never fails the review.
+- Ticket text goes only to that agent, never to CodeRabbit or the second vendor; inline threads cite the key, not the text. Tracker keys are read from your user config only.
+- Moved code is not `unrequested`; in `/rereview`, a change one of your own threads asked for is not either.
+- One numbering runs through the `/review` and `/rereview` reports, so `#n` names exactly one item.
+- Tested on Jira Data Center; Jira Cloud (v2 API, basic auth) is untested.
 
 **What's New in 1.24.0:**
 - One line again: the `next` line (1.20.0 sweeps, 1.22.0, 1.23.0) and the `main` line (1.18.0–1.21.1) shipped in parallel; 1.24.0 carries both — second vendor and `rules`, `/rereview` new-code pass and removed-line threads, `/review-sweep` and `/author-sweep`.

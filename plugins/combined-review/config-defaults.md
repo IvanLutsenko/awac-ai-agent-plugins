@@ -2,7 +2,7 @@
 # Combined Review — default config
 # Run /review-config to write this interactively, or copy it yourself:
 #   ~/.claude/combined-review.md            — user-level, applies in every repo
-#   .claude/combined-review.local.md        — project-level, overrides the user file key by key
+#   .claude/combined-review.local.md        — project-level, overrides the user file key by key (not tracker keys)
 language: system
 model: sonnet
 coderabbit: auto
@@ -11,13 +11,25 @@ vendor_model:
 vendor_effort:
 voice:
 rules:
+tracker:
+jira_host:
+jira_auth: bearer
+jira_user:
+token_env: JIRA_PAT
+token_command:
+key_pattern: '[A-Z][A-Z0-9]+-\d+'
+key_sources: [branch, title, commits]
+parent_fields: [parent]
+parent_depth: 2
+ticket_fields: [description]
+comments: false
 ---
 
 # Combined Review config
 
 Neither config file lives inside the plugin, so updating or reinstalling the plugin never touches
 your settings. `/review` resolves every key separately: project file → user file → the defaults
-above. A missing file is not an error; a missing key falls through.
+above — except the Ticket alignment keys below, which come from the user file only. A missing file is not an error; a missing key falls through.
 
 `/review-config` writes the user-level file, `/review-config --project` the project-level one, and
 `/review-config --show` prints the resolved values with the source of each.
@@ -66,3 +78,34 @@ it was not applied.
 turns out to be the useful one changes per diff, and one that reports nothing has still ruled things
 out. Five agents cost roughly five times the tokens of a single pass; the lever for that is `model`,
 not a shorter roster. A `security:` key left over from an older config is ignored.
+
+## Ticket alignment keys
+
+`/review-config tracker` writes these from a live ticket. No company host or field id ships in the plugin.
+
+**Trust rule.** Every key in this section is read from the user-level file only; the same keys in a
+project file are ignored with a note. A project file can be tracked in the branch under review, and
+honouring it would let a PR send your token to its own host, run its own `token_command`, pick which
+fields and comments your token fetches, or switch the check off. The ticket key comes from the branch, title
+or commits by design; the token fetches only tickets you can already read. The token itself is never written to a config file.
+
+**`tracker`** — empty (default: not set up; the report says so once a key is found, and on a first run `/review` offers setup), `off`, or `jira`.
+
+**`jira_host`**, **`jira_auth`**, **`jira_user`** — the host (e.g. `example.atlassian.net`) and how to
+sign in: `bearer` (default; a Data Center personal access token) or `basic` (Cloud; `jira_user` is the
+email, the token is an API token).
+
+**`token_env`**, **`token_command`** — where the token comes from: the env var (default `JIRA_PAT`), or a
+command that prints it, run without a shell with a 10 s limit. `token_command` wins when both are set.
+
+**`key_pattern`**, **`key_sources`** — regex for a ticket key (default: `ABC-123` style, optionally with a
+named group `key`) and where to look, in order: `branch`, `title`, `commits`. The first source with a
+match wins, at most three keys (a note says when more were found). With `tracker: jira`, when no key
+from that source exists in Jira (`UTF-8` in a title, say), the next source is tried. Quote a pattern
+in single quotes; a comment may follow the closing quote.
+
+**`parent_fields`**, **`parent_depth`** — which issue-valued fields lead to the parent ticket (the first
+that holds a key, per level; default `parent`) and how many levels to climb (default 2).
+
+**`ticket_fields`**, **`comments`** — text fields read from each ticket (default `description`; custom
+ones as `customfield_NNNNN`) and whether to add its comments (default `false`).

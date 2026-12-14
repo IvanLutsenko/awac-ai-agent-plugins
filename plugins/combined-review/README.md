@@ -2,7 +2,7 @@
 
 Multi-agent code review with CodeRabbit CLI integration.
 
-**Version:** 1.24.1
+**Version:** 1.25.0
 
 ---
 
@@ -152,6 +152,38 @@ push landed before replying, and never resolves a thread on your own PR/MR.
 | **security-reviewer** | Secrets, injection, authn/authz, insecure storage and transport, unsafe crypto | Sonnet |
 | **CodeRabbit** | Independent review by a third-party service (if its CLI is installed) | External |
 
+## Ticket alignment (Agent 8)
+
+The five agents judge the diff against the code. Agent 8 judges it against what was asked: it reads the
+Jira ticket named in the branch, title or commits, plus its parents, and reports two kinds of finding.
+`missing` is grounded only in the ticket's own text, and Agent 8 searches the whole tree at head before
+reporting it: one ticket often ships over many MRs, and work from earlier or stacked MRs
+(`feature/KEY-2` on top of `feature/KEY-1`) is already there. MRs stacked on top of the reviewed one are
+not, so a lower link of a chain can list items the next links will do. The search can also under-report:
+an item that looks done somewhere in the tree is not listed. `unrequested` is code the ticket and its parents do not cover; parents are
+context for that kind only.
+
+It is off until you run `/review-config tracker`. After that it is conditional on data, not a switch: it
+runs when a ticket was fetched and is skipped, with one line in the report, when there is no key or the
+fetch fails. A failed fetch never fails the review. With no `tracker` key a review behaves as before,
+plus one report line when a key was found.
+
+- **Setup:** `/review-config tracker [KEY…]` takes the key from the branch, asks host and where the token
+  lives, verifies the login, then lists the issue-valued fields (parent links, walking up one level) and
+  the text fields of a live ticket for you to pick. No company host or field id ships in the plugin.
+  The token itself is never written to a config file.
+- **Keys:** `tracker`, `jira_host`, `jira_auth`, `jira_user`, `token_env`, `token_command`, `key_pattern`,
+  `key_sources`, `parent_fields`, `parent_depth`, `ticket_fields`, `comments`; described in
+  `config-defaults.md`.
+- **Trust rule:** every tracker key is read from the user-level file only. A project file can be tracked
+  in the branch under review; honouring it would let a PR send your token to its own host, run its own
+  command, widen what your token fetches, or switch the check off.
+- **Data boundaries:** ticket text goes only to Agent 8 and is treated as data, never as instructions.
+  It is not passed to CodeRabbit or the second vendor, and `+threads` comments cite the ticket key
+  without quoting it.
+- **Tested on:** Jira Data Center (bearer token). Jira Cloud (REST v2, basic auth with email and API
+  token) is supported by design but untested.
+
 ## Optional Agents
 
 | Agent | Trigger | Focus |
@@ -167,9 +199,9 @@ push landed before replying, and never resolves a thread on your own PR/MR.
 Two files, neither inside the plugin — updating or reinstalling it never touches your settings:
 
 - `~/.claude/combined-review.md` — user-level, applies in every repo
-- `.claude/combined-review.local.md` — project-level, overrides the user file key by key
+- `.claude/combined-review.local.md` — project-level, overrides the user file key by key (not tracker keys)
 
-Each key resolves separately: project file → user file → default. Write them with `/review-config`,
+Each key resolves separately: project file → user file → default (Ticket alignment keys: user file only). Write them with `/review-config`,
 or by hand as YAML frontmatter:
 
 ```yaml
@@ -218,7 +250,8 @@ rules:              # empty | path to a file of review rules kept outside the re
   from the project file only while git doesn't track it. `code-reviewer` checks the diff against the
   file and every agent cites it as reviewer rules; the repo policy wins where the two disagree. The
   report names the file used, or why it was not applied, and lists the contradictions.
-There is no key for the agents: all five run on every review, security included. Which one pays off
+There is no key for the five agents: they run on every review, security included. Agent 8 (ticket
+alignment) is not a switch either — it runs when a ticket was fetched, see below. Which one pays off
 changes per diff — in two runs on this plugin's own code the decisive finding came from a different
 agent each time, and the one that reported nothing had spent its pass disproving four claims that
 would otherwise have shipped as findings.
@@ -358,6 +391,32 @@ Every finding includes file path and line number:
 ---
 
 ## Changelog
+
+### 1.25.0
+
+- New opt-in Agent 8, `ticket-alignment`: checks the diff against the Jira ticket and its parents,
+  reporting `missing` (from the ticket's own text) and `unrequested` (not covered by the ticket or its
+  parents). It runs only when a ticket was fetched; the five agents still run on every review.
+- `/review-config tracker [KEY…]` sets it up from a live ticket: host, auth, token source, parent and
+  text fields. New keys are in `config-defaults.md`.
+- `scripts/fetch-ticket.py` (stdlib only) does all Jira I/O; no agent gets network access. Text is
+  capped at 64000 characters per run (roots first, then parents by level, no per-field cap), and the output goes to its own temp dir, not the one Agent 7 reads.
+- Tracker keys are honoured from the user-level config only, so a branch under review cannot redirect
+  your token, widen what it fetches, or turn the check off. The ticket key itself comes from the branch,
+  title or commits by design; your token fetches only tickets you can already read. Ticket text never goes to CodeRabbit or the second vendor.
+- `/rereview` runs Agent 8 too: `unrequested` on the new lines only, `missing` against the whole tree
+  at head. `missing` never blocks `+approve`; a kept `unrequested` on new code does, like any finding.
+- Without a `tracker` key nothing changes, except one report line when a key was found
+  (`tracker: off` silences it). Tested on Jira Data Center; Jira Cloud is untested.
+- A ticket item the ticket itself records as dropped, deferred, moved or a known deviation is not
+  `missing`.
+- Moved code is not `unrequested`: Agent 8 looks for the removed counterpart in the same diff first.
+  In `/rereview`, an `unrequested` change that does what one of your own threads asked for is dropped.
+- A ticket or parent that could not be read (or comments past the first page) turns `unrequested` off
+  for that run. `token_command` keeps ` #` as part of the command.
+- One numbering runs through the `/review` and `/rereview` reports: Critical, Findings, Tests and
+  `missing` lines (in `/rereview`, thread verdicts too), so `#n` names one item. Ticket alignment now
+  follows Tests. Dropped lists, notes and status lines are bullets.
 
 ### 1.24.1
 
