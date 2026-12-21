@@ -15,7 +15,6 @@ import os
 import re
 import shutil
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -385,7 +384,6 @@ class ReverseConverter:
         decision_data = {
             'version': 1,
             'plugin': plugin_name,
-            'generated_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
             'source_of_truth': 'codex',
             'decisions': {
                 'skills_shared': bool(non_generated),

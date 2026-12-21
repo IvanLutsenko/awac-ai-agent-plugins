@@ -146,7 +146,6 @@ Write it as JSON (the loader reads it back JSON-first; nested YAML breaks re-run
 {
   "version": 1,
   "plugin": "<plugin-name>",
-  "generated_at": "<ISO date>",
   "source_of_truth": "claude-code",
   "decisions": {
     "skills_shared": true,

@@ -15,7 +15,6 @@ import os
 import re
 import shutil
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -603,7 +602,6 @@ class Converter:
         decision_data = {
             'version': 1,
             'plugin': plugin_name,
-            'generated_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
             'source_of_truth': 'claude-code',
             'decisions': {
                 'skills_shared': bool(non_generated),

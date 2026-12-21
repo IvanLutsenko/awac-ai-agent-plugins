@@ -126,7 +126,6 @@ If `--strict` and `.plugin-cross-port.json` doesn't have `decisions.hooks_conver
 ```yaml
 version: 1
 plugin: <plugin-name>
-generated_at: <ISO date>
 source_of_truth: codex
 
 decisions:

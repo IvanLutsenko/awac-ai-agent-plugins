@@ -217,6 +217,24 @@ class ConverterTest(unittest.TestCase):
         )
         self.assertEqual(converter.run(), 0)
 
+    def test_decision_file_has_no_timestamp_and_rerun_leaves_it_unchanged(self):
+        # A timestamp nobody reads made every sync rewrite every plugin's state file,
+        # so commits picked up plugins they never touched.
+        cc_plugin = self.make_cc_plugin("from-cc")
+        codex_plugin = self.make_codex_plugin("from-codex")
+        runs = [
+            (cc_plugin, lambda: cc_to_codex.Converter(cc_plugin, self.repo_root, False, False, False)),
+            (codex_plugin, lambda: codex_to_cc.ReverseConverter(codex_plugin, self.repo_root, False, False, False)),
+        ]
+        for plugin, make in runs:
+            with self.subTest(plugin=plugin.name):
+                self.assertEqual(make().run(), 0)
+                state = plugin / ".plugin-cross-port.json"
+                first = state.read_bytes()
+                self.assertNotIn("generated_at", read_json(state))
+                self.assertEqual(make().run(), 0)
+                self.assertEqual(state.read_bytes(), first)
+
     def _write_agent(self, plugin: Path, name: str, body: str = "System prompt.") -> None:
         agent = plugin / "agents" / f"{name}.md"
         agent.parent.mkdir(exist_ok=True)

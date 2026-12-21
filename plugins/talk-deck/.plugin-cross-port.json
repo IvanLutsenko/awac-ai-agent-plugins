@@ -1,7 +1,6 @@
 {
   "version": 1,
   "plugin": "talk-deck",
-  "generated_at": "2026-12-14T12:58:29+00:00",
   "source_of_truth": "claude-code",
   "decisions": {
     "skills_shared": false,

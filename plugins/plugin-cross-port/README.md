@@ -6,7 +6,7 @@ Converts individual plugins in either direction and reconciles dual-target
 Claude Code and Codex marketplaces. A repository chooses one canonical
 marketplace, while each plugin keeps its own `source_of_truth`.
 
-**Version:** 0.13.1
+**Version:** 0.13.2
 
 ---
 
@@ -200,6 +200,9 @@ available and emit a warning.
 ---
 
 ## Changelog
+
+### 0.13.2
+- **Fixed:** `.plugin-cross-port.json` no longer carries `generated_at`. Nothing read it (`marketplace check` already ignored it), but every sync changed it, so the pre-commit hook staged the state file of every plugin, including plugins the commit never touched. A rerun now leaves its content byte-for-byte unchanged. The next sync drops the key from existing state files once; `check` keeps ignoring it in files written by older versions.
 
 ### 0.13.1
 - **Merged:** 0.12.3 and 0.12.4 were released on `next` after 0.13.0 on `main`; 0.13.1 carries both.
