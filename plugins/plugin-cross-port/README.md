@@ -6,7 +6,7 @@ Converts individual plugins in either direction and reconciles dual-target
 Claude Code and Codex marketplaces. A repository chooses one canonical
 marketplace, while each plugin keeps its own `source_of_truth`.
 
-**Version:** 0.13.2
+**Version:** 0.13.3
 
 ---
 
@@ -200,6 +200,9 @@ available and emit a warning.
 ---
 
 ## Changelog
+
+### 0.13.3
+- **Fixed:** `/install-hook` called with more than one word (free text around the path, or a path with a space) wrote a broken hook: Claude Code replaced `$1` in the hook text with the second word, so every plugin sync ran on that word instead of the plugin. The hook now uses `$*`, which Claude Code leaves alone. If you installed the hook that way, run `/install-hook` again.
 
 ### 0.13.2
 - **Fixed:** `.plugin-cross-port.json` no longer carries `generated_at`. Nothing read it (`marketplace check` already ignored it), but every sync changed it, so the pre-commit hook staged the state file of every plugin, including plugins the commit never touched. A rerun now leaves its content byte-for-byte unchanged. The next sync drops the key from existing state files once; `check` keeps ignoring it in files written by older versions.

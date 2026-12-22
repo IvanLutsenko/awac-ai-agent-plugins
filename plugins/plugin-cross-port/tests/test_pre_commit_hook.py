@@ -137,5 +137,16 @@ class PreCommitHookTest(unittest.TestCase):
         self.assertTrue(any(name.startswith("plugins/one/") for name in deleted), deleted)
 
 
+class InstallHookCommandTest(unittest.TestCase):
+    def test_hook_text_survives_argument_substitution(self):
+        # Claude Code replaces $1 in a command file with a word the user typed.
+        # It leaves the simple awk form '{print $2}' alone, so only that one is allowed.
+        text = (PLUGIN_ROOT / "commands" / "install-hook.md").read_text(encoding="utf-8")
+        hook = text[text.index("#!/bin/bash"):].split("\n```", 1)[0]
+        self.assertNotRegex(hook.replace("'{print $2}'", ""), r"\$\d")
+        checked = subprocess.run(["bash", "-n"], input=hook, text=True, capture_output=True)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

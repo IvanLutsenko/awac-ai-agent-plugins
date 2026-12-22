@@ -8,7 +8,7 @@
 - **combined-review** (v1.25.0) — Multi-agent code review + CodeRabbit CLI; GitHub PR + GitLab MR with inline resolvable threads on both; `/rereview` verifies threads + reviews new code + resolves + approves on both; `/review-sweep` and `/author-sweep` go over every open PR/MR you review or authored; all five agents on every review, no per-agent switches; opt-in Agent 8 checks the diff against the Jira ticket and its parents (`/review-config tracker`); `/review-config` for language/model/CodeRabbit/second vendor/voice/rules
 - **clip-maker** (v1.3.2) — Automated vertical clip creator (whisper + Claude + ffmpeg)
 - **drawbridge** (v0.1.2) — Bridge briefs to image-gen web UIs (Gemini/ChatGPT/Grok/Midjourney), per-target prompt tuning
-- **plugin-cross-port** (v0.13.2) — Bidirectional CC ↔ Codex plugin conversion (agents → standalone Codex skills)
+- **plugin-cross-port** (v0.13.3) — Bidirectional CC ↔ Codex plugin conversion (agents → standalone Codex skills)
 - **auto-theme** (v1.1.3) — Syncs Claude Code + Codex themes with macOS light/dark; bundles gruvbox-light / sunset-drive
 - **nyan-progress** (v0.1.1) — Nyan Cat + full-width rainbow over the turn spinner (mod: function hooks); `/nyan gif|pixel|dots`
 - **push-gate** (v0.3.0) — Confirms every git push in a native dialog (mod: function hooks); marks the confirmed call for a PreToolUse guard that denies every other push

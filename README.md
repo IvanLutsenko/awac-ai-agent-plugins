@@ -269,7 +269,10 @@ python3 plugins/plugin-cross-port/scripts/cross_port.py plugin adapt plugins/exa
 python3 plugins/plugin-cross-port/scripts/cross_port.py plugin adapt plugins/example --apply
 ```
 
-**Status:** 🔨 Beta | **Version:** 0.13.2
+**Status:** 🔨 Beta | **Version:** 0.13.3
+
+**What's New in 0.13.3:**
+- `/install-hook` called with more than one word no longer writes a hook with that word in place of the plugin name.
 
 **What's New in 0.13.2:**
 - `.plugin-cross-port.json` has no `generated_at` timestamp any more, so a sync no longer changes, and the pre-commit hook no longer stages, the state file of every plugin on every commit.
