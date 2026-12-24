@@ -32,7 +32,7 @@ cat ~/.claude/combined-review.md 2>/dev/null        # user-level, applies everyw
 ```
 
 `language` is the report language (`system` → resolve from `CLAUDE.md`/`AGENTS.md`, else English). `model`,
-`coderabbit`, `second_vendor`, `vendor_model`, `vendor_effort`, `voice` and `rules` drive Step 4b exactly as they drive `/review`. Reading just the project
+`coderabbit`, `second_vendor`, `vendor_model`, `vendor_effort`, `voice`, `feedback`, `localization`, `accessibility` and `rules` drive Step 4b exactly as they drive `/review`. Reading just the project
 file would ignore user-level keys.
 
 ## Arguments
@@ -114,7 +114,7 @@ query($owner:String!, $name:String!, $number:Int!, $endCursor:String) {
         nodes {
           id isResolved isOutdated path line originalLine diffSide
           comments(first: 50) {
-            nodes { author { login } body createdAt originalCommit { oid } diffHunk }
+            nodes { databaseId author { login } body createdAt originalCommit { oid } diffHunk }
           }
         }
       }
@@ -293,7 +293,7 @@ line numbers. **Do not pass the author's replies.** The agent answers, per threa
 reply out of its context is the point: it removes the anchoring that makes a plausible-looking
 diff read as a fix.
 
-The main loop then maps those verdicts to the five below, using the replies it kept — a reply is
+The main loop then maps those verdicts to the ones below, using the replies it kept — a reply is
 what separates ❌ *not fixed* from 🕓 *deferred* and 🚩 *claimed*, and it never turns `absent` into ✅.
 
 Verdict per thread:
@@ -305,6 +305,11 @@ Verdict per thread:
   evidence.
 - ⚠️ **partial** — some of the ask landed; name what's missing.
 - ❌ **not fixed** — no matching change; the reply, if any, doesn't claim one either.
+- ↩️ **mine was wrong** — the finding does not hold: the author's reply, or the code you now read, shows the
+  code was right as written (the guard exists, the value cannot be null there, the contract says otherwise).
+  Verify it as you would a claimed fix — quote the line that refutes your finding, not the reply alone. A
+  reply that only disagrees refutes nothing: that thread stays ❌ or 🕓. In the report, give under the
+  thread the reply you would post to withdraw it, word for word.
 - 🕓 **deferred** — author explicitly declined/postponed with a reason ("следующим MR"). Not a fix;
   the user decides whether that's acceptable. If the ask was "fix it or leave a marker", check
   whether the marker (TODO with ticket) is in the code — usually it isn't.
@@ -466,12 +471,16 @@ Revision <short head_sha> ("<last commit subject>"), <N> commits since my commen
 3. `Foo.kt:213` — legacy `networkExecutor {}` still there, no TODO with a ticket.
    Reply: "будет в след. частях" 🕓
 
+**Mine was wrong — <n>:**
+4. `Foo.kt:98` — `items` is checked for emptiness two lines up (`Foo.kt:96`); the finding does not hold ↩️
+   Reply to post: "Снимаю: `items` проверяется на пустоту двумя строками выше."
+
 **Position lost — <n>:**
-4. `Foo.kt` — anchor commit is gone (rebase/force-push), no `original_position` to fall back to.
+5. `Foo.kt` — anchor commit is gone (rebase/force-push), no `original_position` to fall back to.
    Needs a manual look.
 
 **Git failure — <n>:**
-5. `Foo.kt` — `git merge-base <base.sha> <anchor_sha>` exited 128: `bad object`. Fetch and re-run.
+6. `Foo.kt` — `git merge-base <base.sha> <anchor_sha>` exited 128: `bad object`. Fetch and re-run.
 
 
 **New code since <short baseline> — <n> findings:** (or "no new code since <short baseline>", or
@@ -479,20 +488,20 @@ Revision <short head_sha> ("<last commit subject>"), <N> commits since my commen
 "no baseline — whole MR reviewed")
 Ran: 5 agents · CodeRabbit N findings, K kept · codex N, K kept   (or "<name> unavailable (<reason>)")
 Reviewer rules: `~/path/rules.md` | not applied — <reason>   ← only when `rules` is set
-6. `Bar.kt:88` — <finding in /review's format> [source: …]
+7. `Bar.kt:88` — <finding in /review's format> [source: …]
 CodeRabbit dropped:
 - `Bar.kt:120` — <reason>
 
 **Ticket alignment:** (only when `/review` Step 6 would print something — same cases: `[missing]` lines,
 per-root status lines, `matches the ticket`, the `notes`, or the "ticket alignment is off" hint)
-7. [missing] PROJ-123: "<quoted ticket line>" — not in the code at head. <what is missing>
+8. [missing] PROJ-123: "<quoted ticket line>" — not in the code at head. <what is missing>
 
 ---
 <Author Name> (@<login>) · <PR/MR URL>
 ```
 
 One numbering runs through the report, as in `/review` Step 6: every thread verdict, every new-code
-finding and every `[missing]` line takes the next number, so "post 6–7" or "resolve 2" names exactly
+finding and every `[missing]` line takes the next number, so "post 7–8", "resolve 2" or "withdraw 4" names exactly
 those items. Dropped lists, `notes` and status lines are bullets. Agent 8's lines go in as it returned
 them, with no comment of your own. As in `/review` Step 6, only what the author can act on: no list of
 what you chose not to report and no side-note section.
@@ -528,6 +537,27 @@ mutation($id: ID!) {
 
 Verify each response — `notes[0].resolved == true` on GitLab,
 `data.resolveReviewThread.thread.isResolved == true` on GitHub; report anything that didn't take.
+
+**Withdrawing a ↩️ thread** takes the user's word for that thread, by its number in the report ("withdraw
+4"). `+resolve`, `+approve` and "close everything" do not cover it: the verdict is your own judgment that
+you were wrong, and the reply goes out under the user's name. On that word, post the reply Step 5 showed —
+one or two sentences: the finding is withdrawn, and the line that refutes it; in the report language, by
+the `voice` file when it is set; no apology paragraph and no new request — then resolve the thread. If the
+thread already carries such a correction from you (a sweep posted it), only resolve.
+
+```bash
+# the body goes through a private temp file, never a fixed path; remove it right after the call
+umask 077; BODY=$(mktemp -t rereview-reply-XXXXXX)
+python3 -c 'import json, sys; json.dump({"body": sys.argv[1]}, open(sys.argv[2], "w"))' "<the reply>" "$BODY"   # an argument, so quotes in the text break nothing
+# GitLab: the reply goes into the same discussion
+glab api -X POST "projects/<project>/merge_requests/<iid>/discussions/<discussion_id>/notes" --input "$BODY" -H "Content-Type: application/json"
+# GitHub: a reply to the thread's first comment, by its `databaseId` from Step 2
+gh api -X POST "repos/<owner>/<repo>/pulls/<number>/comments/<comment databaseId>/replies" --input "$BODY"
+rm "$BODY"
+```
+
+A withdrawn finding is the honest record that the reviewer was wrong; leaving it open, or resolving it
+silently, leaves the author guessing whether to change correct code.
 
 Default to resolving only ✅ threads. Resolve 🚩/❌/🕓/⚠️ ones only if the user says "close everything" —
 and say plainly in the summary which unfixed threads you closed, so the deferral doesn't get lost.
@@ -600,8 +630,8 @@ also leaves `$NOW` empty, and reporting that as "the branch moved" sends the use
 `/rereview`, which fixes nothing. Say the head could not be read, and why.
 
 Report the resulting approvals — `approved_by` on GitLab, the review's `state: APPROVED` on GitHub.
-If anything is still 🚩 *claimed*, ❌ *not fixed*, ⚠️ *partial*, or
-🕓 *deferred*, or a thread is **position lost** or hit a **git failure** — no verdict means nothing
+If anything is still 🚩 *claimed*, ❌ *not fixed*, ⚠️ *partial*,
+🕓 *deferred* or ↩️ *mine was wrong* and not yet withdrawn, or a thread is **position lost** or hit a **git failure** — no verdict means nothing
 says it was fixed — don't approve on your own initiative: say what's open and ask. Only proceed past
 such a thread on the user's explicit go-ahead, same as "close everything" in Step 6 — and name which
 threads you approved over, so the gap doesn't get lost.

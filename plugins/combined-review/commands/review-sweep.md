@@ -37,8 +37,9 @@ in the report as a finding, not acted on.
 
 ## Step 0 — Config
 
-The same two files as `/review` Step 0. Here only `language` (the report) and `voice` (texts meant for
-threads) matter; the reviews read the rest themselves.
+The same two files as `/review` Step 0. Here only `language` (the report), `voice` (texts meant for
+threads) and `feedback` (the line Step 4 adds under the threads it posts) matter; the reviews read the
+rest themselves.
 
 ## Step 1 — Plan
 
@@ -144,7 +145,8 @@ posts or discards them. Nothing is carried over to the next sweep: it reads the 
 
 ## Step 4 — Post (`+post` or the user's explicit go-ahead, and only what they confirm)
 
-- **New threads** — write the confirmed findings to a threads JSON (`path`, `line`, `body`) in a
+- **New threads** — write the confirmed findings to a threads JSON (`path`, `line`, `body`, plus `source`,
+  `severity` and `class` as `/review` Step 7 describes; with `feedback: on`, the same `--footer`) in a
   private temp dir (`umask 077`, `mktemp -d`) and post it with the helper of that forge:
   ```bash
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/post-github-pr-threads.py" \
@@ -160,6 +162,10 @@ posts or discards them. Nothing is carried over to the next sweep: it reads the 
   approval. `+approve` runs `/rereview`'s new-code pass once more (approval needs it, `-new` blocks it),
   so an approval costs one more review. `/rereview` pins the approval to the head it verified; a refused approval because the
   branch moved means: do not approve. A thread to close that `/rereview` does not count as fixed (the
-  answer holds; your finding was wrong) is resolved by the user's explicit word for that thread.
+  answer holds; your finding was wrong) is resolved by the user's explicit word for that thread. The
+  one-line correction for a wrong finding is posted here, by the sweep, as that thread's reply, and on that
+  same word the thread is resolved with the one resolve call of `/rereview` Step 6 for that thread:
+  `+resolve` alone does not cover a wrong finding, and `/rereview`, finding the correction already there,
+  adds no second reply.
 
 Never resolve a thread that is not yours. Findings outside a PR/MR's scope stay in the report.

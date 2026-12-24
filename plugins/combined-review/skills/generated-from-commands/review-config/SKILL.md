@@ -1,6 +1,6 @@
 ---
 name: combined-review-review-config
-description: Set up combined-review: language, subagent model, CodeRabbit, second vendor, voice, reviewer rules, Jira ticket alignment. Writes a config that survives plugin updates. Use when the user invokes /review-config.
+description: Set up combined-review: language, subagent model, CodeRabbit, second vendor, voice, feedback, localization and accessibility checks, reviewer rules, Jira ticket alignment. Writes a config that survives plugin updates. Use when the user invokes /review-config.
 version: 0.1.0
 ---
 
@@ -32,6 +32,7 @@ user file → default only; a project value is ignored.
 - `--project` → interactive setup, writes the project-level file
 - `--show` → print the resolved config with the source of each value, change nothing
 - `tracker [KEY…]` → skip Steps 1–3 and run the `tracker` section below; `KEY…` are extra sample tickets
+- `check` → skip Steps 1–3 and run the `check` section below: is this repository ready for a review
 
 ## Step 1 — Read what is already there
 
@@ -69,7 +70,15 @@ Stop here.
 5. **Voice for posted threads** — empty (default: threads carry the agents' wording) or a path to a
    file describing how the user writes review comments, e.g. `~/.claude/skills/my-voice/SKILL.md`.
    Only `+threads` uses it. Personal by nature — put it in the user-level file, not a shared project one.
-6. **Reviewer rules** — empty (default) or a path to a file of review rules kept outside the repo:
+6. **Feedback line** — `off` (default) or `on`: `+threads` ends every posted thread with one visible line
+   asking the reader to rate the finding with 👍 or 👎. `/review-stats` reads the reactions.
+   Read from the user-level file only: with `--project`, do not ask this one and do not write the key.
+7. **Localization check** — `on` (default) or `off`: `code-reviewer` also checks changed user-visible
+   text — a string missing in another locale, a hardcoded string, mismatched placeholders. `off` suits a
+   project whose translations arrive separately.
+8. **Accessibility check** — `off` (default) or `on`: `code-reviewer` also checks changed UI — a control
+   without a text alternative, a clickable element with no role or focus, a too-small touch target.
+9. **Reviewer rules** — empty (default) or a path to a file of review rules kept outside the repo:
    limits stricter than the linter, conventions the repo policy doesn't carry. `~/…` or absolute, and
    outside the repository (`git rev-parse --show-toplevel`) — `/review` refuses a relative path or a file
    inside the checkout. Per-project rules can go to `--project`, but only while that file is untracked
@@ -82,7 +91,7 @@ off, say that the roster is fixed on purpose — which agent pays off changes pe
 `model` is the lever for cost. Agent 8 (ticket alignment) is not part of that roster: it runs when a
 ticket was fetched and is set up by `/review-config tracker`.
 
-Accept the defaults without ceremony if the user says so — the answer to all six can be «defaults».
+Accept the defaults without ceremony if the user says so — the answer to all nine can be «defaults».
 
 ## Step 3 — Write
 
@@ -100,6 +109,9 @@ second_vendor: auto
 vendor_model: gpt-6.2-sol
 vendor_effort: medium
 voice: ~/.claude/skills/my-voice/SKILL.md
+feedback: on
+localization: on
+accessibility: on
 rules: ~/.config/review-rules/my-team.md
 # plus every other key already in the file, unchanged (tracker, jira_host, token_command, parent_fields, ticket_fields, ...)
 ---
@@ -108,7 +120,8 @@ rules: ~/.config/review-rules/my-team.md
 
 Written by /review-config. Keys: language (system|en|ru|uk), model (sonnet|opus|haiku|inherit),
 coderabbit (auto|off), second_vendor (off|auto), vendor_model (empty|model id), vendor_effort
-(empty|reasoning level), voice (empty|path to a style file), rules (empty|path to a rules file);
+(empty|reasoning level), voice (empty|path to a style file), feedback (off|on), localization (on|off),
+accessibility (off|on), rules (empty|path to a rules file);
 ticket-alignment keys are managed by `/review-config tracker`. Project-level overrides live in
 `.claude/combined-review.local.md`.
 ```
@@ -162,6 +175,35 @@ write to the config.
    reads it on the next run, and that a `--discover` note (`HTTP 404`, `no token`) means the sample key or
    the connection is wrong, not the plugin. Then `rm -r "<the tmp path>"` — on every path that ends the
    wizard, a stop at step 2 included; a failed removal is one line with the path.
+
+## check
+
+Is this clone ready for `/review`, `/rereview` and `/review-stats`? Run it once in a repository before the
+first review; each item otherwise surfaces one at a time in the middle of one. It reads only: no config is
+written, nothing is posted. Print one line per item — `ok`, or what is wrong and the one command that
+fixes it — and never a token, a header or the output of an auth command beyond the account name.
+
+1. **Repository and forge.** `git remote get-url origin`; then
+   `python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import importlib.util as u; s = u.spec_from_file_location("s", sys.argv[1] + "/review-sweep.py"); m = u.module_from_spec(s); s.loader.exec_module(m); print(*m.detect(None))' "<this skill directory>/scripts"`
+   prints forge, host and repository. A host it cannot place → say that `/review-sweep` and `/review-stats` need
+   `--forge github|gitlab`, and that `/review` and `/rereview` take a GitLab MR as `!N`. A fork → name the upstream if `gh repo view --json parent` or the GitLab project's
+   `forked_from_project` shows one: PRs/MRs live there, and `/review-stats` needs `--repo`.
+2. **CLI and login.** `which gh` / `which glab` for the forge found, then `gh auth status` /
+   `glab auth status`. Report the account name only.
+3. **Rights.** GitHub: `gh api "repos/<owner>/<repo>" --jq .permissions` — `pull` to review, `push` to
+   resolve threads. GitLab: `glab api "projects/<url-encoded path>" --jq .permissions` — access
+   level 20 (Reporter) to post threads, 30 (Developer) to resolve and approve. Then one read of the list a
+   review starts from: `gh pr list --limit 1` / `glab mr list --per-page 1`.
+4. **Policy files.** `CLAUDE.md` / `AGENTS.md` at the root: without either, the policy-compliance check has
+   nothing to check, and the report says so.
+5. **Optional tools**, each only when its config key is not `off`: `which coderabbit` and
+   `coderabbit auth status`; `which codex claude` for the second vendor; for `tracker: jira`, the login check the
+   `tracker` section uses, `python3 "<this skill directory>/scripts/fetch-ticket.py" --check` (it fetches no ticket).
+6. **Config.** Which file `/review` will read — project, user or none (then: the defaults) — as `--show`
+   prints it.
+
+End with one line: ready, or the items that are not. Do not offer to fix anything by editing settings,
+installing a tool or logging in yourself: name the command for the user to run.
 
 ## Codex differences
 

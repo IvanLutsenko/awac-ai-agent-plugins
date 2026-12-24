@@ -29,6 +29,11 @@ error. Tracker keys (Ticket alignment) are the exception: the user file only.
 - `coderabbit` — `auto` (default: use it when installed and authenticated), `off`
 - `second_vendor` — `off` (default), `auto` (run one pass by the other vendor's CLI — Agent 7)
 - `voice` — empty (default) or a path to a style file; only affects the text of threads posted in Step 7
+- `feedback` — `off` (default), `on` (Step 7 adds one visible line under every posted thread asking the
+  reader to rate it with 👍 or 👎). From the user-level file only: the project file can come from the
+  branch under review, and the line goes out under your name
+- `localization` — `on` (default), `off`; `accessibility` — `off` (default), `on`: two check classes of
+  Agent 1, switched by a line in its prompt (Step 4)
 - `vendor_model` — empty (default: whatever the vendor CLI's own config sets) or a model id for Agent 7
   (`gpt-6.2-sol` for `codex`, `sonnet` for `claude`)
 - `vendor_effort` — empty (default: the vendor CLI's own config) or any reasoning level the vendor CLI
@@ -113,14 +118,10 @@ let each agent run on what it declares. If your runtime cannot pick a model per 
 such control — run them on whatever you are, and say so in one line in the report rather than
 implying a model that never ran.
 
-**First run (neither file exists).** Say in one line that no config was found, and ask whether to set
-it up now (six questions) or continue on defaults. **In a non-interactive run** — `codex exec`, a CI
-job, anything with nobody to answer — do not stall on the question: continue on defaults, honour any
-setting the invoking prompt already stated, and say in the report which defaults you used. If the
-user wants setup, read
-`${CLAUDE_PLUGIN_ROOT}/commands/review-config.md` and follow it, then continue this review with the
-values just written. If the user declines or doesn't care, continue on defaults and don't ask again
-this session.
+**First run (neither file exists).** Do not ask anything. Say in one line that no config was found,
+that the review runs on the defaults, and that `/review-config` changes them — then go on. Honour any
+setting the invoking prompt already stated. The first review of a repository is the one that decides
+whether the plugin gets used again; a survey before it is the wrong first screen.
 
 ## Arguments
 
@@ -206,7 +207,7 @@ instead of re-deriving:
 
 **GitHub PR:**
 ```bash
-gh pr view "<number>" --json title,state,author,url,baseRefName,headRefName   # author = {login, name}
+gh pr view "<number>" --json title,body,state,author,url,baseRefName,headRefName   # author = {login, name}; body = the description the agents get
 git fetch origin "refs/pull/<number>/head:refs/remotes/pr/<number>"
 git fetch origin "<base>"
 git diff "origin/<base>...pr/<number>" > "$CRDIR/pr.diff"       # save the diff
@@ -370,11 +371,9 @@ fetching after 90 s with a note, so the timeout is a backstop). If `tickets.json
 missing or is not JSON (the command timed out, say), add one note `ticket alignment: fetch failed, alignment
 skipped`, skip Agent 8 and print that note in Step 6.
 
-**Setup offer.** First run (neither config file existed in Step 0), interactive, `keys` non-empty and
-`tracker` empty, unless the user already declined setup in Step 0 this session: offer `/review-config tracker` now (read `${CLAUDE_PLUGIN_ROOT}/commands/review-config.md`
-and follow its `tracker` section if the user accepts), then re-run the `fetch-ticket.py` line above with the
-new config — the shell is new by then, so write the literal `$TKDIR` path you carried, not `$TKDIR`.
-A non-interactive run never offers it.
+**No setup offer.** With `keys` non-empty and `tracker` empty the review does not stop to offer setup, on
+a first run or any other: Step 6 prints `found <KEY>; ticket alignment is off — enable with /review-config
+tracker`, and that line is the offer.
 
 ## Step 3 — CodeRabbit setup check
 
@@ -417,6 +416,13 @@ the useful one changes per diff, and an agent that reports nothing has still rul
 CodeRabbit when config has `coderabbit: auto` and the CLI is available, the second vendor (Agent 7)
 when config has `second_vendor: auto`, Agent 8 (ticket alignment) when `tracker: jira` and Step 2 fetched at
 least one ticket, and the optional agents if requested. Agent 8 depends on data, not on a switch.
+
+**An agent that did not finish is not an agent that found nothing.** For each of the five agents, Agent 8
+and the optional agents keep one of two outcomes: it returned — findings, a statement that it has none, or
+silence after a normal end, which the agents are allowed — or it did not: an error, a timeout, a refusal.
+Launch an agent that did not return once more. If it fails again, its dimension is unchecked: Step 6 says
+so in the report, and the review is never printed as clean. CodeRabbit (Agent 6) and the second vendor
+(Agent 7) are not relaunched: their own sections say how a failed run is reported.
 
 Parallel is for speed, not for correctness: what matters is that **every** agent has finished before
 Step 5 reads their findings. A runtime that caps concurrency (Codex counts the main agent against its
@@ -512,6 +518,18 @@ Launch the `code-reviewer` agent. It checks:
 - Policy compliance against `CLAUDE.md`/`AGENTS.md` and the reviewer rules from `rules` (with rule citations)
 - Bugs: null safety, race conditions, resource leaks, logic errors
 - Code quality: duplication, broken public APIs, SOLID violations
+- Dependencies, when the diff touches a manifest: a second library for the same job, the wrong scope
+- Stored data and contracts the diff changes without a path for old data and old clients
+- Side effects that can run twice, and performance defects it can show in the code (N+1, blocking I/O)
+- Feature flags the diff leaves dead; CI, lint and test configuration the diff weakens
+- Localization (config `localization`, default `on`) and accessibility (config `accessibility`, default
+  `off`) of the UI text and controls the diff changes
+
+Add two lines to this agent's prompt, each on its own line, with the values resolved in Step 0:
+`Localization check: <on|off>` and `Accessibility check: <on|off>`. The agent runs neither check without
+its line, so do not drop them. Its findings from these checks are ordinary `code-reviewer` findings.
+Step 5's "linter/compiler/CI would catch" exit drops one of them only when this repository's CI config
+shows a check for it (a lint rule for missing translations, say) — not because such a linter exists.
 
 ### Agent 2 — Git Historian
 
@@ -535,6 +553,7 @@ Launch the `test-analyzer` agent. It checks:
 - Missing error path tests
 - Missing boundary condition tests
 - Test quality (behavior vs implementation testing)
+- Existing tests weakened to fit the changed code
 
 ### Agent 5 — Security Reviewer
 
@@ -545,6 +564,7 @@ It checks:
 - Broken authn/authz, tokens accepted without validation
 - Transport and storage of sensitive data; leaks into logs, analytics and crash reports
 - Crypto that cannot be right (hardcoded key/IV, ECB, predictable RNG in a security decision)
+- Dependency supply chain, when declarations or a lock file change: a new source, an unpinned floating version, lock-file drift
 
 It derives the platform's idioms from the repo rather than assuming one. Its findings join the normal
 severity pipeline in Step 5.
@@ -872,6 +892,10 @@ for raw in sys.stdin:
      is generated or synced. When the same value appears in every sibling file of that kind (all
      manifests, all clients), suspect a generator default before an author choice.
 
+   A lock file is the exception when the finding is about the lock file itself — a source address or a
+   checksum that changed for a version that stayed the same (Agent 5's supply-chain check). Nobody
+   regenerates that by intent; the line is the evidence, and the finding stays on it.
+
    Then: if the generator itself is in this diff, re-anchor the finding to the generator's line. If
    it isn't, keep the finding terminal-only and say where the fix belongs — the generator's path, or
    the other repo/canon it lives in — and never post it as a thread on the generated line.
@@ -905,6 +929,7 @@ Agent findings already arrive in the resolved language (via the `Language:` pref
 
 **Files:** N | **Lines:** +X / -Y | **Commits:** N
 **Reviewer rules:** `~/path/rules.md` | not applied — <reason>   ← only when `rules` is set; contradictions with the repo policy follow, one per line, quoting both
+**Incomplete:** <agent> did not finish (<reason>) — <what it checks> was not checked   ← one line per agent that failed twice in Step 4; no line when all returned
 
 ### Critical
 
@@ -918,6 +943,7 @@ Agent findings already arrive in the resolved language (via the `Language:` pref
 ### Tests
 
 3. `path/to/File.kt` — missing test for [scenario] [criticality: N/10]
+   `path/to/FileTest.kt:17` — weakened test: [what is no longer verified] [criticality: N/10]
 
 ### Ticket alignment
 
@@ -950,10 +976,6 @@ with `coderabbit: off`.]
 Second vendor: <codex|claude> — N findings, K kept | unavailable (<reason>) | not installed
 [One line, only when `second_vendor: auto`. Its kept findings sit in the sections above with their source tag.]
 
-### Positive
-
-- What's done well (2-3 points)
-
 ---
 <Author Name> (@<login>) · <PR/MR URL>
 ```
@@ -961,10 +983,11 @@ Second vendor: <codex|claude> — N findings, K kept | unavailable (<reason>) | 
 **One numbering for the whole report.** Critical, Findings, Tests and the `[missing]` lines of Ticket
 alignment share one sequence: each section goes on from the number the one before it stopped at, and
 an empty section is left out without using a number. So `#n` — in a dropped line, in a thread, in what
-the user answers — names exactly one item. Dropped lists, `notes`, status lines and Positive are not
+the user answers — names exactly one item. Dropped lists, `notes` and status lines are not
 items: bullets, no numbers.
 
-**Only what the author can act on.** The report holds the sections above and nothing else. No list of
+**Only what the author can act on.** The report holds the sections above and nothing else. No praise
+and no section for what is done well: the author can do nothing with it. No list of
 what you chose not to report, no remarks that something is a known limitation, recorded in the
 CHANGELOG or the ticket, unrelated to this change, or not checked, and no own section for side notes.
 What was dropped and why goes only where the template has a place for it: CodeRabbit's dropped list
@@ -984,7 +1007,7 @@ If no findings after filtering:
 
 **Reviewer rules:** `~/path/rules.md` | not applied — <reason>   ← only when `rules` is set
 
-No issues found. Checked: CLAUDE.md, bugs, git history, error handling, tests.
+No issues found. Checked: CLAUDE.md, bugs, git history, error handling, tests, security.
 CodeRabbit: N findings, all dropped — <one line per finding with the reason> | not run (<reason>)
 
 [Ticket alignment block, by the same cases as above — a clean diff can still miss ticket items.]
@@ -992,6 +1015,10 @@ CodeRabbit: N findings, all dropped — <one line per finding with the reason> |
 ---
 <Author Name> (@<login>) · <PR/MR URL>
 ```
+
+When an agent failed twice in Step 4, this short form still opens with its `**Incomplete:**` line, the
+`Checked:` list names only the agents that returned, and the sentence reads `No issues found by the
+agents that ran.` — a review with an unchecked dimension is not a clean review.
 
 `$TKDIR` goes in the Cleanup next to `$CRDIR` (Step 2), never before Step 6 printed: Step 6 reads
 `$TKDIR/tickets.json`.
@@ -1012,6 +1039,27 @@ Build a threads JSON from the findings you're posting (blockers + correctness + 
   the line or call that is wrong and the scenario that breaks. Cut headers and severity labels if the voice has
   none; keep identifiers, paths and code verbatim. Shorter is fine, losing the reason is not: a one-word thread
   from a bot reads as a nitpick with nothing behind it
+- `source` — the one name in the finding's `[source: …]` (`code-reviewer`, `coderabbit`, `codex`), without the
+  brackets or a plugin prefix; for a deduplicated finding, the one source whose evidence the report kept; for a
+  test-coverage finding, which carries no such tag, `test-analyzer`
+- `severity` — `critical` for a finding reported as Critical, `test` for a test-coverage finding (a missing
+  test or a weakened one, whatever the agent rated it), `finding` for any other. It follows the finding, not the report layout, so it is the same in `/rereview`, whose report has
+  no such sections
+
+- `class` — what kind of defect the finding is, so `/review-stats` can tell which checks earn their threads.
+  Exactly one of: `policy`, `bug`, `quality`, `dependency`, `data-contract`, `side-effect`, `performance`,
+  `dead-flag`, `ci`, `localization`, `accessibility`, `error-handling`, `missing-test`, `weak-test`, `history`,
+  `security`, `supply-chain`, `ticket`. Pick by what the finding says, not by who reported it. None fits →
+  leave the key out; never invent a name, the list is what makes the numbers comparable between runs
+
+A finding with no `[source: …]` tag that is not a test-coverage one (a side note you spotted yourself) gets no
+`source` key at all: it is counted as `unknown`, not under an agent or vendor that did not report it.
+Each is one lowercase name (`[a-z0-9_-]`). The helper refuses the whole file over a value that is not — two
+sources in one field, brackets, another alphabet — because a posted marker cannot be corrected afterwards.
+
+`source`, `severity` and `class` never show in the thread. The helper writes them into a hidden marker at the end of
+the body (`<!-- combined-review v=1 source=… severity=… class=… | machine tag … keep it the last line of the comment -->`: the words after `|` tell whoever opens the comment for editing what the tag is), and `/review-stats` counts threads by it. Do
+not write the marker into `body` yourself, and do not put any of the keys into the visible text because of it.
 
 Then post them all as inline, resolvable threads with the shipped helper for that forge. The threads
 JSON, the flags and the printed outcomes are the same on both; only the API underneath differs.
@@ -1019,9 +1067,9 @@ JSON, the flags and the printed outcomes are the same on both; only the API unde
 ```bash
 cat > "$CRDIR/threads.json" <<'JSON'
 [
-  {"path": "core/.../Foo.kt", "line": 55, "body": "**Correctness.** ..."},
-  {"path": "feature/.../BarTest.kt", "line": 38, "body": "**Test.** ..."},
-  {"path": "core/.../Guard.kt", "old_line": 12, "body": "**Correctness.** ..."}
+  {"path": "core/.../Foo.kt", "line": 55, "body": "**Correctness.** ...", "source": "code-reviewer", "severity": "critical", "class": "bug"},
+  {"path": "feature/.../BarTest.kt", "line": 38, "body": "**Test.** ...", "source": "test-analyzer", "severity": "test", "class": "missing-test"},
+  {"path": "core/.../Guard.kt", "old_line": 12, "body": "**Correctness.** ...", "source": "silent-failure-hunter", "severity": "finding", "class": "error-handling"}
 ]
 JSON
 
@@ -1035,6 +1083,11 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/post-github-pr-threads.py" \
   --repo "<owner/repo>" --pr "<number>" --threads "$CRDIR/threads.json" \
   --expected-head "<head_sha>"
 ```
+With `feedback: on`, add `--footer "<line>"` to the helper call: one line in the resolved report language
+asking the reader to rate the finding, for example `👍 if this finding is valid, 👎 if it is not`. The helper
+puts it under every thread it posts. With `feedback: off` pass no `--footer`; the hidden marker is written
+either way, and a reaction left without being asked is counted the same.
+
 `$CRDIR` is the private temp dir from Step 2; if Cleanup already removed it (the user asks to post after the review ended), make a new one the same way (`umask 077`, `mktemp -d`), rebuild `positions.txt` in it with Step 5's map command, and run Cleanup again after posting — a fixed name like `/tmp/threads.json` is world-readable on a shared machine and is whatever a pre-planted symlink points at.
 
 `<head_sha>` is the SHA captured in Step 2 (`git rev-parse "mr/<iid>"` / `"pr/<number>"`), not a fresh

@@ -56,7 +56,21 @@ When you are unsure what the platform's safe idiom is, say so in the finding ins
 - An error path that leaks internals (stack traces, SQL, internal hostnames) to the caller.
 - Missing rate limiting or lockout on an authentication or OTP path.
 - Overly broad permissions, exported or publicly reachable components, wildcard CORS with credentials.
-- Dependencies added at an unpinned or known-vulnerable version.
+- Dependency supply chain — only when the diff changes dependency declarations, a lock file or the
+  repositories a build resolves from:
+  - a new source of artifacts: a repository or registry added, a dependency taken from a git URL, a
+    branch, a plain-HTTP address or a path outside the repository, when the project's other
+    dependencies come from its usual registry;
+  - a floating version — `+`, `latest`, an open range, a snapshot — that no committed lock file pins,
+    in a project that commits a lock file or pins its other dependencies. A library that by its
+    convention declares ranges and commits no lock file is not a finding;
+  - the lock file the project commits no longer satisfies the changed declarations (a new dependency
+    absent from it, a version outside the new range), or the lock file changed a source address or a
+    checksum for a version that stayed the same. A declaration edit the lock still satisfies is not one.
+
+  For these, in place of the attacker name what can be swapped into the build and by whom: whoever
+  controls that source, or whoever publishes the next version. Known CVEs and licences belong to the
+  dependency scanner in CI — do not report them.
 - A sensitive screen left capturable (screenshots, screen recording, the app-switcher snapshot) when the
   app protects its other sensitive screens.
 - A biometric prompt whose fallback to the device passcode, or its absence, reads as accidental rather

@@ -10,6 +10,9 @@ second_vendor: off
 vendor_model:
 vendor_effort:
 voice:
+feedback: off
+localization: on
+accessibility: off
 rules:
 tracker:
 jira_host:
@@ -65,6 +68,22 @@ the review pass cheaper than your everyday model, for example `gpt-6.2-sol` and 
 then the evidence. What gets found and the terminal report stay as they are. It is personal, so keep it
 in the user-level file.
 
+**`feedback`** — `off` (default) or `on`. With `on`, every thread `+threads` posts ends with one visible line
+asking the reader to rate the finding with 👍 or 👎. The threads go out under your own account, so the line
+is yours to switch on: the key is read from the user-level file only, never from a project file, which can
+come from the branch under review. `/review-stats` counts reactions and resolved threads with either value: the hidden
+marker it finds threads by is always written.
+
+**`localization`** — `on` (default) or `off`. With `on`, `code-reviewer` also checks the user-visible text
+the diff changes: a string added for one locale and missing for another, a hardcoded string where the
+project keeps strings in resources, a sentence glued from pieces, placeholders that differ between
+locales. It costs nothing on a diff with no such text. Switch it `off` where translations arrive
+separately.
+
+**`accessibility`** — `off` (default) or `on`. With `on`, `code-reviewer` also checks the UI the diff
+changes: a control or image without a text alternative, a clickable element with no role or focus, a
+touch target below the platform minimum, text that ignores the user's font scale.
+
 **`rules`** — empty (default) or a path to a file of review rules kept outside the repository: limits
 stricter than the linter, conventions a team follows that the repo's `CLAUDE.md`/`AGENTS.md` do not
 (yet) carry. The path is `~/…` or absolute and must lie outside the repository — a relative path or a
@@ -74,7 +93,8 @@ the key from the user-level file, or from the project-level file only while git 
 two disagree, the repo policy wins and the report says so. The report also names the file used, or why
 it was not applied.
 
-**There is no key for the agents.** All five run on every review, security included — which agent
+**There is no key for the agents.** `localization` and `accessibility` switch check classes inside one
+agent, not agents. All five run on every review, security included — which agent
 turns out to be the useful one changes per diff, and one that reports nothing has still ruled things
 out. Five agents cost roughly five times the tokens of a single pass; the lever for that is `model`,
 not a shorter roster. A `security:` key left over from an older config is ignored.
@@ -89,7 +109,7 @@ honouring it would let a PR send your token to its own host, run its own `token_
 fields and comments your token fetches, or switch the check off. The ticket key comes from the branch, title
 or commits by design; the token fetches only tickets you can already read. The token itself is never written to a config file.
 
-**`tracker`** — empty (default: not set up; the report says so once a key is found, and on a first run `/review` offers setup), `off`, or `jira`.
+**`tracker`** — empty (default: not set up; the report says so once a key is found), `off`, or `jira`.
 
 **`jira_host`**, **`jira_auth`**, **`jira_user`** — the host (e.g. `example.atlassian.net`) and how to
 sign in: `bearer` (default; a Data Center personal access token) or `basic` (Cloud; `jira_user` is the
