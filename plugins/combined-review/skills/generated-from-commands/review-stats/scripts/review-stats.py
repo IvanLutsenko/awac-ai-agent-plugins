@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Count the review threads this plugin posted in a repository, and how they were received.
+
+The forge is the only store. Both posting helpers end every thread with a hidden marker
+(`<!-- combined-review v=1 source=... severity=... class=... | note for a human reader -->`); this script finds the threads by
+it, whoever posted them, and reads what the forge already records about each: resolved or
+not, replies, and thumbs-up / thumbs-down reactions on the thread's first comment. Nothing is
+sent anywhere and nothing is kept locally, so anyone who can read the repository gets the same
+numbers.
+
+What a row counts, per thread and never per reaction:
+  resolved - the forge's flag: the thread was closed, not that the finding was right;
+  useful   - more thumbs-up than thumbs-down from people other than the poster;
+  rejected - more thumbs-down than thumbs-up; these threads are listed with their links;
+  ignored  - the PR/MR is merged and the thread got nothing: not resolved, no reply and no reaction of any
+             kind from anyone but its poster (on GitHub the poster's own reply still counts as a reply);
+  unrated  - no thumbs either way.
+
+Usage (from a clone of the repository; it counts the repository `origin` points at):
+    review-stats.py --since 2026-01-01 [--forge github|gitlab] [--repo OWNER/NAME] [--debt] [--json]
+
+`--debt` lists the threads left unresolved on merged PRs/MRs, with links. It reads only.
+
+`--repo` names the repository to count when `origin` is a fork of it.
+A PR/MR the forge fails to return is skipped, listed under INCOMPLETE, and the exit code is 1.
+
+`--since` is a UTC date. The calls go in turn: on GitHub one per PR, on GitLab two or more per
+MR plus one or two per counted thread. An active repository over two months takes minutes,
+so run it in the background or with a long timeout.
+
+Not counted, by construction:
+  - a thread edited on the forge so that text follows the marker;
+  - reviews that ran without `+threads` (they leave nothing on the forge);
+  - threads posted before the marker existed (plugin < 1.26.0);
+  - a reaction the poster put on their own thread.
+"""
+import argparse, importlib.util, json, re, sys
+from pathlib import Path
+from urllib.parse import quote
+
+_spec = importlib.util.spec_from_file_location("review_sweep", Path(__file__).with_name("review-sweep.py"))
+sweep = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sweep)  # sh, detect, ts, gh_json, gh_pages, glab_pages: one copy of each
+
+# After the fields the helpers add ` | <note for a human reader>`. Only the fields are parsed: the note may
+# be reworded in a later version (one line, no `--`) without losing the threads already posted.
+MARKER = re.compile(r"<!-- combined-review v=1((?: [a-z]+=[a-z0-9_-]+)*)(?: \|(?:(?!--).)*)? -->\s*\Z")
+
+
+def parse_marker(body):
+    """Fields of the marker that ENDS a comment body, or None when the plugin did not post it.
+    Only at the end: the helper appends its own after the text, so a marker pasted into a
+    finding, or quoted by a person mid-comment, is not one. Two known misses: a thread whose
+    poster later added text after the marker is no longer counted, and a human thread that
+    ends on a quoted marker is."""
+    found = MARKER.search(body or "")
+    if not found:
+        return None
+    return dict(kv.split("=", 1) for kv in found.group(1).split())
+
+
+def thread(pr, body, created, poster, resolved, reactions, merged=False, replies=0, url=""):
+    """One counted thread, or None. `reactions` is [(name, login)]; the poster's own are dropped."""
+    fields = parse_marker(body)
+    if fields is None:
+        return None
+    # a deleted account has no login: it is nobody's own reaction, and never equal to a poster
+    others, seen = [], set()
+    for name, login in reactions:
+        # one person, one vote per kind: `thumbsup` and `thumbsup_tone2` from the same login are one
+        if login is not None and (login == poster or (name, login) in seen):
+            continue
+        seen.add((name, login))
+        others.append(name)
+    return {"pr": pr, "created": created, "poster": poster, "resolved": bool(resolved),
+            "source": fields.get("source", "unknown"), "severity": fields.get("severity", "unknown"),
+            "class": fields.get("class", "unclassified"),
+            "up": others.count("up"), "down": others.count("down"),
+            "reacted": len(others), "merged": bool(merged), "replies": replies, "url": url}
+
+
+def aggregate(threads):
+    def row(items):
+        # threads, not reactions: five thumbs on one thread are one opinion about one finding
+        return {"threads": len(items), "resolved": sum(t["resolved"] for t in items),
+                "useful": sum(t["up"] > t["down"] for t in items),
+                "rejected": sum(t["down"] > t["up"] for t in items),
+                "ignored": sum(t["merged"] and not (t["resolved"] or t["replies"] or t["reacted"])
+                               for t in items),
+                "unrated": sum(not (t["up"] or t["down"]) for t in items)}
+
+    def by(key):
+        return {k: row([t for t in threads if t[key] == k]) for k in sorted({t[key] for t in threads})}
+
+    return {"prs": len({t["pr"] for t in threads}), "posters": len({t["poster"] for t in threads}),
+            "total": row(threads), "by_source": by("source"), "by_severity": by("severity"),
+            "by_class": by("class"),
+            "rejected_threads": [{k: t[k] for k in ("pr", "source", "severity", "class", "url")}
+                                 for t in threads if t["down"] > t["up"]],
+            # the reviewer's follow-up list: nobody closed these before the merge
+            "open_after_merge": [{k: t[k] for k in ("pr", "source", "severity", "class", "url")}
+                                 for t in threads if t["merged"] and not t["resolved"]]}
+
+
+# --- forges ---------------------------------------------------------------------------------------
+
+GH_THREADS = """query($owner:String!,$name:String!,$n:Int!,$after:String){repository(owner:$owner,name:$name){
+pullRequest(number:$n){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor}
+nodes{isResolved comments(first:1){totalCount nodes{body createdAt url author{login}
+reactions(first:100){pageInfo{hasNextPage} nodes{content user{login}}}}}}}}}}"""
+GH_NAMES = {"THUMBS_UP": "up", "THUMBS_DOWN": "down"}
+GL_NAMES = {"thumbsup": "up", "thumbsdown": "down"}
+
+
+def github_threads(repo, since, unread):
+    owner, name = repo.split("/")
+    out = []
+    # ponytail: lists every PR of the repo and filters here; switch to the search API when that gets slow
+    # default order (by creation): sorted by `updated`, a PR commented on between two page reads
+    # moves to a page already read and is lost. By number: a new PR shifts one onto the next page.
+    listed = sweep.gh_pages(f"repos/{repo}/pulls?state=all&per_page=100")
+    for pr in {p["number"]: p for p in listed}.values():
+        if sweep.ts(pr["updated_at"]) < since:
+            continue
+        try:
+            out += github_pr_threads(owner, name, pr, since)
+        except SystemExit as e:  # one unreadable PR must not cost the whole report: named, not counted
+            unread.append({"pr": pr["number"], "error": str(e.code)})
+    return out
+
+
+def github_pr_threads(owner, name, pr, since):
+    out, after = [], None
+    while True:
+        args = ["api", "graphql", "-f", f"query={GH_THREADS}", "-f", f"owner={owner}", "-f", f"name={name}",
+                "-F", f"n={pr['number']}"] + (["-f", f"after={after}"] if after else [])
+        page = sweep.gh_json(*args)["data"]["repository"]["pullRequest"]["reviewThreads"]
+        for node in page["nodes"]:
+            for c in node["comments"]["nodes"]:
+                if parse_marker(c["body"]) is None or sweep.ts(c["createdAt"]) < since:
+                    continue  # not counted anyway: its reactions must not be able to stop the run
+                if c["reactions"]["pageInfo"]["hasNextPage"]:
+                    # ponytail: first 100 reactions per thread; paginate if a thread ever gets more
+                    sys.exit("a thread has more than 100 reactions")
+                reactions = [(GH_NAMES.get(r["content"]), (r["user"] or {}).get("login"))
+                             for r in c["reactions"]["nodes"]]
+                out.append((pr["number"], c["body"], c["createdAt"], (c["author"] or {}).get("login"),
+                            node["isResolved"], reactions, pr.get("merged_at"),
+                            node["comments"].get("totalCount", 1) - 1, c.get("url", "")))
+        if not page["pageInfo"]["hasNextPage"]:
+            return out
+        after = page["pageInfo"]["endCursor"]
+
+
+def gitlab_threads(repo, since, unread):
+    proj = quote(repo, safe="")
+    out = []
+    mrs = sweep.glab_pages(f"projects/{proj}/merge_requests?state=all&updated_after={quote(since.isoformat())}")
+    for mr in {m["iid"]: m for m in mrs}.values():  # by iid: a page shift can list one MR twice
+        try:
+            out += gitlab_mr_threads(proj, mr, since)
+        except SystemExit as e:  # one unreadable MR must not cost the whole report: named, not counted
+            unread.append({"pr": mr["iid"], "error": str(e.code)})
+    return out
+
+
+def gitlab_mr_threads(proj, mr, since):
+    out = []
+    for d in sweep.glab_pages(f"projects/{proj}/merge_requests/{mr['iid']}/discussions"):
+        n = (d.get("notes") or [None])[0]
+        if n is None or parse_marker(n.get("body")) is None or sweep.ts(n["created_at"]) < since:
+            continue  # one reactions call per counted thread only
+        emoji = sweep.glab_pages(f"projects/{proj}/merge_requests/{mr['iid']}/notes/{n['id']}/award_emoji")
+        # `thumbsup_tone3` is the same vote as `thumbsup`
+        reactions = [(GL_NAMES.get(re.sub(r"_tone\d$", "", e["name"])), (e.get("user") or {}).get("username"))
+                     for e in emoji]
+        poster = (n.get("author") or {}).get("username")
+        # a reply from the poster (a second finding added to the thread, a ping) is not an answer
+        replies = sum(not x.get("system") and (x.get("author") or {}).get("username") != poster for x in d["notes"][1:])
+        out.append((mr["iid"], n["body"], n["created_at"], poster,
+                    n.get("resolved"), reactions, mr.get("state") == "merged", replies,
+                    f"{mr.get('web_url', '')}#note_{n['id']}"))
+    return out
+
+
+def collect(forge, repo, since, unread=None):
+    """Counted threads. PRs/MRs the forge failed to return go to `unread` as {pr, error}."""
+    raw = (github_threads if forge == "github" else gitlab_threads)(repo, since, [] if unread is None else unread)
+    threads = [thread(*r) for r in raw]
+    return [t for t in threads if t and sweep.ts(t["created"]) >= since]
+
+
+# --- output ---------------------------------------------------------------------------------------
+
+SHARE_FROM = 5
+
+def render(stats, since):
+    t = stats["total"]
+    lines = [f"{stats['forge']} {stats['host']} {stats['repo']}",
+             f"combined-review threads since {since} UTC: {t['threads']} on {stats['prs']} PR/MR, "
+             f"posted by {stats['posters']} reviewer(s)"]
+    if not t["threads"]:
+        if stats.get("unread"):
+            return "\n".join(lines)
+        return "\n".join(lines + [
+            "No marked threads found. Either nothing was posted with +threads by plugin 1.26.0 or later,",
+            "or the PRs/MRs live in another repository than the one named above (a fork's upstream)."])
+
+    def line(label, r):
+        # a share of fewer than SHARE_FROM threads reads as a result and is one or two people's clicks
+        share = f" ({round(100 * r['resolved'] / r['threads'])}%)" if r["threads"] >= SHARE_FROM else ""
+        return (f"  {label:<24} {r['threads']:>4} threads   resolved {r['resolved']:>3}{share:<7}   useful {r['useful']:>3}   "
+                f"rejected {r['rejected']:>3}   ignored {r['ignored']:>3}   unrated {r['unrated']:>3}")
+
+    lines.append(line("total", t))
+    for title, key in (("By source:", "by_source"), ("By severity:", "by_severity"), ("By class:", "by_class")):
+        lines.append(title)
+        lines += [line(k, r) for k, r in stats[key].items()]
+    if stats["rejected_threads"]:
+        lines.append("Rejected (more thumbs-down than thumbs-up) - read these before changing the reviewer rules:")
+        lines += [f"  {r['source']} {r['class']} {r['url'] or r['pr']}" for r in stats["rejected_threads"]]
+    debt = stats["open_after_merge"]
+    if debt and stats.get("debt"):
+        lines.append("Left open on merged PR/MR:")
+        lines += [f"  {r['source']} {r['class']} {r['url'] or r['pr']}" for r in debt]
+    elif debt:
+        lines.append(f"Left open on merged PR/MR: {len(debt)} thread(s) - list them with --debt")
+    return "\n".join(lines)
+
+
+def incomplete(unread):
+    if not unread:
+        return ""
+    names = ", ".join(str(u["pr"]) for u in unread)
+    return (f"INCOMPLETE: {len(unread)} PR/MR could not be read and are not counted: {names}\n"
+            f"  first error: {unread[0]['error'][:300]}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--since", required=True, help="YYYY-MM-DD, UTC; threads created on or after it")
+    ap.add_argument("--forge", choices=["github", "gitlab"])
+    ap.add_argument("--repo", help="OWNER/NAME to count when `origin` is a fork of it")
+    ap.add_argument("--debt", action="store_true", help="list the threads left open on merged PRs/MRs")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args()
+    try:
+        since = sweep.ts(a.since + "T00:00:00+00:00")
+    except ValueError:
+        sys.exit(f"--since wants YYYY-MM-DD, got {a.since!r}")
+    forge, host, repo = sweep.detect(a.forge)
+    repo = a.repo or repo
+    unread = []
+    threads = collect(forge, repo, since, unread=unread)
+    stats = {"forge": forge, "host": host, "repo": repo, "since": a.since, "unread": unread, "debt": a.debt, **aggregate(threads)}
+    print(json.dumps(stats, indent=2) if a.json else "\n".join(x for x in (render(stats, a.since), incomplete(unread)) if x))
+    sys.exit(1 if unread else 0)
+
+
+if __name__ == "__main__":
+    main()

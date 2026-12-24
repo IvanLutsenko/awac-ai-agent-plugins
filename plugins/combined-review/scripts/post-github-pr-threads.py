@@ -20,6 +20,10 @@ Usage:
   --repo           "owner/repo"
   --pr             PR number
   --threads        JSON file: [{"path": "...", "line": 42, "body": "..."}, ...]
+                    Optional per entry: `source` (the agent the finding came from),
+                    `severity` and `class` (the kind of defect): one lowercase name each (`[a-z0-9_-]`), anything
+                    else stops the run before anything is posted. They go into a hidden
+                    marker that ends every posted thread, which `review-stats.py` reads.
                     `line` is the line number in the NEW (post-change) file; it must be
                     an added or in-hunk line of the PR diff, or GitHub rejects it.
                     A finding on a line the PR removed carries `old_line` instead of
@@ -30,6 +34,8 @@ Usage:
                     stops the run before anything is posted. So does an entry that
                     is not an object, a `path` or `body` that is not a non-empty string,
                     or a line number that is not a positive integer.
+  --footer         Optional. One visible line added under every posted thread, for
+                    example a request to rate the finding with a thumbs-up or -down.
   --expected-head  SHA the findings were analyzed against. Required: compared against
                     the PR's live head.sha before posting anything; if the branch moved
                     since analysis, nothing is posted and the script exits non-zero.
@@ -73,6 +79,36 @@ def neutralize(body):
         return "".join(out)
     chunks = _FENCE.split(body)  # odd indexes are fenced blocks
     return "".join(c if i % 2 else prose(c) for i, c in enumerate(chunks))
+
+
+# One lowercase name, as an agent or a report section is called: `code-reviewer`, `critical`.
+META = re.compile(r"(?!.*--)[a-z0-9][a-z0-9_-]{0,39}")
+
+
+def meta_ok(v):
+    return isinstance(v, str) and META.fullmatch(v) is not None
+
+
+# Fixed words, never built from thread data, one line, no `--` (it would end the HTML comment): whoever opens the comment for editing sees what the tag is.
+NOTE = "machine tag of the combined-review plugin, read by /review-stats: do not edit, keep it the last line of the comment"
+
+
+def marker(t):
+    """Hidden HTML comment that ends every posted thread: `review-stats.py` finds the plugin's
+    threads by it, whoever posted them. `source`, `severity` and `class` of the entry are optional.
+    `resolve_anchors` refuses a malformed one before anything is posted; here a value that is
+    not one plain name is left out, never reshaped, so nothing can close the comment or fake
+    a field."""
+    parts = ["combined-review v=1"]
+    for key in ("source", "severity", "class"):
+        if meta_ok(t.get(key)):
+            parts.append(f"{key}={t[key]}")
+    return "<!-- " + " ".join(parts) + " | " + NOTE + " -->"
+
+
+def final_body(t, footer=None):
+    """What goes to the forge: the neutralized finding, the optional visible footer, the marker."""
+    return "\n\n".join(x for x in (neutralize(t["body"]), neutralize(footer or "").strip(), marker(t)) if x)
 
 
 def gh_api(path, method=None, headers=None, input_file=None, paginate=False):
@@ -196,6 +232,10 @@ def resolve_anchors(threads):
             body = t.get("body")
             if not isinstance(body, str) or not body.strip():
                 raise ValueError("a thread needs `body` as a non-empty string")
+            for key in ("source", "severity", "class"):
+                # a mangled name would open a new row in review-stats and cannot be fixed after posting
+                if t.get(key) is not None and not meta_ok(t[key]):
+                    raise ValueError(f"`{key}`, when given, must be one lowercase name like `code-reviewer`, got {t[key]!r}")
             anchors.append(anchor_of(t))
         except (ValueError, TypeError) as e:
             sys.exit(f"threads[{i}] {label}: {e} - nothing posted")
@@ -269,6 +309,7 @@ def main():
     ap.add_argument("--pr", required=True)
     ap.add_argument("--threads", required=True)
     ap.add_argument("--expected-head", required=True)
+    ap.add_argument("--footer", help="one visible line added under every thread, e.g. a request to rate it")
     a = ap.parse_args()
 
     threads = json.load(open(a.threads))
@@ -284,18 +325,22 @@ def main():
     comments = get_review_comments(a.repo, a.pr)
 
     ok = tried = skipped = 0
+    posted = {}  # (path, side, line) -> thread posted by this run: `comments` was read once, before the loop
     for t, (side, line) in zip(threads, anchors):
         path = t["path"]
         short = f"{path.split('/')[-1]}:{line}" + (" (removed)" if side == "LEFT" else "")
-        outcome, cid = match_thread(comments, path, line, side)
+        key = (path, side, line)
+        outcome, cid = ("dup", posted[key]) if key in posted else match_thread(comments, path, line, side)
         if outcome == "dup":
             skipped += 1
             print(f"[DUP] {short} -> thread {cid} already on that line, not posted")
             continue
         tried += 1
-        good, msg = post_thread(a.repo, a.pr, head_sha, path, line, neutralize(t["body"]), side)
+        good, msg = post_thread(a.repo, a.pr, head_sha, path, line, final_body(t, a.footer), side)
         print(f"[{'OK ' if good else 'ERR'}] {short} -> {msg}")
         ok += 1 if good else 0
+        if good:
+            posted[key] = msg.split()[0]
     print(f"--- {ok}/{tried} inline threads posted, {skipped} skipped as already covered ---")
 
     # The guard above runs once, before the loop. A push landing while we post

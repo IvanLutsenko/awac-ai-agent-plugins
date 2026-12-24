@@ -132,13 +132,22 @@ Multi-agent code review with CodeRabbit CLI integration. 5 specialized agents �
 /review --base main                        # Current branch vs main
 /review feature/X feature/Y +comments     # Add an optional agent (+comments, +types, +simplify)
 /review feature/X feature/Y all           # All agents, optional ones included
-/review-config                             # Language, model, CodeRabbit, second vendor, voice, rules
+/review-config                             # Language, model, CodeRabbit, second vendor, voice, feedback, localization, accessibility, rules
 /rereview 123 +resolve +approve            # Were my threads fixed? New code ok? → resolve → approve (PR or MR)
 /review-sweep                              # Every open PR/MR you review: what needs what
 /author-sweep                              # Every open PR/MR you authored: fixes and replies owed
+/review-stats --since 2026-01-01           # Posted threads: how many, resolved, 👍 / 👎, by source agent
 ```
 
-**Status:** ✅ Production Ready | **Version:** 1.25.0
+**Status:** ✅ Production Ready | **Version:** 1.26.0
+
+**What's New in 1.26.0:**
+- `/review-stats`: how the threads posted with `+threads` were received — count, resolved share, 👍 and 👎, by source agent and severity. It reads the forge only; nothing is stored or sent elsewhere.
+- Every posted thread ends with a hidden marker naming the source agent and severity, so the count works whoever posted the thread.
+- `feedback: on` adds one visible line under each thread asking the reader to rate it. Off by default.
+- Not counted: reviews without `+threads`, and threads posted before 1.26.0.
+- New checks: dependencies (source, floating version, lock file, duplicate library, scope) when a manifest
+  changes; localization (`localization: on`, default) and accessibility (`accessibility: on`, off by default).
 
 **What's New in 1.25.0:**
 - Opt-in Agent 8, ticket alignment: finds the Jira key in the branch, title or commits, reads the ticket and its parents, and reports what the diff misses (`missing`) or adds beyond the ticket (`unrequested`). Off until you run `/review-config tracker`; a failed fetch never fails the review.

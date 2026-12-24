@@ -2,7 +2,7 @@
 
 Multi-agent code review with CodeRabbit CLI integration.
 
-**Version:** 1.25.0
+**Version:** 1.26.0
 
 ---
 
@@ -76,8 +76,8 @@ five agents.
 /review-config --show     # print the resolved config and where each value came from
 ```
 
-On the first `/review` with no config anywhere, the command offers this setup and takes defaults if
-you decline.
+On the first `/review` with no config anywhere, the command says so in one line, names `/review-config`
+and runs on the defaults.
 
 ### Re-review: `/rereview`
 
@@ -140,6 +140,46 @@ unfixed, fixed without a reply, promised but not fixed, waiting on the reviewer 
 pushed back — checked against the code at the head, with the fix or the reply drafted. Only threads
 from reviewers and project members are acted on; it shows the diff before every push, checks that the
 push landed before replying, and never resolves a thread on your own PR/MR.
+
+### Stats: `/review-stats`
+
+```bash
+/review-stats                       # threads the plugin posted since the first day of last month
+/review-stats --since 2026-01-01    # ...since a date
+/review-stats --json                # the same numbers as JSON
+/review-stats --repo owner/name     # count the upstream when origin is a fork
+/review-stats --debt                # also list the threads left open on merged PRs/MRs
+```
+
+How the threads posted with `+threads` were received, split by source agent, by severity and by class of
+defect (`bug`, `dependency`, `dead-flag`, `weak-test` and so on — the list is in `/review` Step 7). Every
+number is a count of threads, not of reactions:
+
+- **resolved** — the forge's flag that the thread was closed;
+- **useful** — more 👍 than 👎 from people other than the poster;
+- **rejected** — more 👎 than 👍; these threads are listed with their links, as the reading list for
+  whoever maintains the reviewer rules;
+- **ignored** — the PR/MR was merged and the thread got no resolution, no reply and no reaction;
+- **unrated** — no 👍 or 👎 at all.
+
+A share is printed only for five threads or more. A PR/MR the forge fails to return is skipped and
+named under `INCOMPLETE`, and the exit code is 1. The forge is the only store: both posting helpers end every thread with a hidden marker
+(`<!-- combined-review v=1 source=… severity=… class=… | machine tag … keep it the last line of the comment -->`: the words after `|` tell whoever opens the comment for editing what the tag is), and the script finds threads by it, whoever
+posted them. It reads only, and anyone who can read the repository gets the same numbers.
+The first output line names the repository counted (the one `origin` points at); `--since` is a UTC
+date. On an active repository the run takes minutes: the calls go in turn, one per PR on GitHub, two or
+more per MR on GitLab.
+
+Set `feedback: on` to end each posted thread with one visible line asking the reader to rate it. It is
+off by default: the threads go out under your own account. Reactions and resolved threads are counted
+with either value.
+
+What the numbers leave out: a review without `+threads` leaves nothing on the forge; threads posted
+before 1.26.0 carry no marker; a thread edited on the forge so that text follows the marker is no
+longer counted; a finding posted with an unclosed code fence shows the marker as text; the poster's own
+reactions are dropped; "resolved" is the forge's flag
+that a thread was closed, not proof that the finding was right. The script counts reviewers and does
+not list them.
 
 ## Default Agents (5)
 
@@ -213,6 +253,9 @@ second_vendor: off  # off | auto
 vendor_model:       # empty | model id for the second vendor (e.g. gpt-6.2-sol)
 vendor_effort:      # empty | any level the vendor CLI takes (low … xhigh, max, ultra)
 voice:              # empty | path to a style file (used by +threads only)
+feedback: off       # off | on (a visible "rate this" line under each posted thread)
+localization: on    # on | off (code-reviewer checks changed user-visible text across locales)
+accessibility: off  # off | on (code-reviewer checks changed UI for text alternatives, roles, target size)
 rules:              # empty | path to a file of review rules kept outside the repo
 ---
 ```
@@ -317,7 +360,8 @@ report only what you can defend from lines you actually read.
   +approve` sends `-F "sha=$VERIFIED_HEAD"` on GitLab, where a `409` is treated as a refusal; GitHub
   has no such server-side guard, so the head is re-read and compared before approving and the
   approval carries `commit_id` — a client-side check with a small window, and the report says so. The
-  approval gate closes on ❌ not-fixed, ⚠️ partial, and 🕓 deferred — only ✅ passes.
+  approval gate closes on ❌ not-fixed, ⚠️ partial, 🕓 deferred and a ↩️ finding of yours that turned out
+  wrong and is not withdrawn yet — only ✅ passes.
 - **Thread dedup.** Before posting, the helper reads the existing threads (paginated) and
   matches findings by path + line — `new_path`/`new_line` on GitLab, `path`/`line` on GitHub, falling
   back to `original_line` for a comment that went outdated so a rebase doesn't hide it. A line that
@@ -383,14 +427,54 @@ Every finding includes file path and line number:
 
 [Deduplicated results from CodeRabbit CLI]
 
-### Positive
-
-- What's done well
 ```
 
 ---
 
 ## Changelog
+
+### 1.26.0
+
+- `/review-stats` (`scripts/review-stats.py`): counts the threads the plugin posted in a repository since
+  a date, split by source agent and severity: resolved, useful (👍 outweighs 👎), rejected (👎 outweighs
+  👍, listed with links), ignored (merged, and the thread got nothing), unrated. Counts are threads, not
+  reactions; a share is printed from five threads up. `--repo` counts an upstream from a fork's clone.
+  An unreadable PR/MR is skipped and named, not fatal. The forge is the only store; the script reads it
+  and writes nothing.
+- Both posting helpers end every thread with a hidden marker. The threads JSON takes optional `source`,
+  `severity` and `class` (what kind of defect, from a fixed list), one lowercase name each; a value that is not stops the run before anything is posted.
+  The collector counts a comment only when the marker ends its body, so a marker copied from a diff or
+  quoted by a person mid-comment is not one.
+- `feedback: on|off` (default `off`) and the helpers' `--footer`: one visible line under each posted
+  thread asking the reader to rate it. The footer is neutralized like the body.
+- Not counted: reviews without `+threads`, threads posted before 1.26.0, the poster's own reactions.
+- The marker says what it is: after the fields it carries a fixed note for whoever opens the comment for
+  editing — a machine tag of the plugin, to be kept as the last line. The collector parses the fields only.
+- `localization: on|off` (default `on`) and `accessibility: off|on` (default `off`): two check classes of
+  `code-reviewer`, switched by a line in its prompt. Localization: a string missing in another locale, a
+  hardcoded string, a glued sentence, mismatched placeholders. Accessibility: no text alternative, no role
+  or focus, a too-small touch target, text that ignores the font scale.
+- Dependency checks, only when the diff touches a manifest or lock file. `security-reviewer`: a new source
+  of artifacts, a floating version no lock file pins, lock-file drift. `code-reviewer`: a second library
+  for the same job, the wrong scope, a version outside the catalog. Known CVEs and licences stay with the CI scanner.
+- The marker's round-trip was checked on a live GitLab (posted, read back, hidden in the rendered
+  comment, found by `/review-stats`, reaction read). On GitHub it is covered by unit tests only.
+- New check classes. `code-reviewer`: stored data and contracts changed with no path for old data;
+  side effects that can run twice; performance defects shown in the code (N+1, blocking I/O, uncached
+  repeated work); feature flags the diff leaves dead; CI, lint and test configuration the diff weakens.
+  `test-analyzer`: existing tests weakened to fit the changed code.
+- An agent that did not finish is launched once more; if it fails again the report opens with an
+  `Incomplete:` line and is never printed as a clean review. The clean report now names security among
+  what was checked.
+- `/review-stats --debt` lists the threads left open on merged PRs/MRs. `/review-config check` says, before
+  the first review in a repository, whether the forge, the CLI login, the access rights and the optional
+  tools are in place. `/rereview` can withdraw a finding of yours that turned out wrong: it shows
+  the reply, and on your word for that thread posts it and resolves the thread.
+- The report has no `Positive` section: it holds only what the author can act on.
+- The first run with no config no longer asks to set it up: one line, then the review on defaults.
+- Fixed: two findings on one line in one run were both posted (the forge was read once, before the
+  loop); `gh pr view` did not fetch the PR description the agents are given; `git-historian` was told
+  to use `git branch --contains`, which is not among its tools.
 
 ### 1.25.0
 
