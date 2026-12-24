@@ -22,7 +22,7 @@ cat ~/.claude/combined-review.md 2>/dev/null        # user-level, applies everyw
 ```
 
 Resolve each key independently: project file → user file → built-in default. A missing file is not an
-error. Tracker keys (Ticket alignment) are the exception: the user file only.
+error. Tracker keys (Ticket alignment) and `feedback` are the exception: the user file only.
 
 - `language` — `system` (default), `en`, `ru`, `uk`
 - `model` — `sonnet` (default), `opus`, `haiku`, `inherit`

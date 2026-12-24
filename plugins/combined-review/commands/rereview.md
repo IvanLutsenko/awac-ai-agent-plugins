@@ -473,7 +473,7 @@ Revision <short head_sha> ("<last commit subject>"), <N> commits since my commen
 
 **Mine was wrong — <n>:**
 4. `Foo.kt:98` — `items` is checked for emptiness two lines up (`Foo.kt:96`); the finding does not hold ↩️
-   Reply to post: "Снимаю: `items` проверяется на пустоту двумя строками выше."
+   Reply to post: "Withdrawn: `items` is checked for emptiness two lines above."
 
 **Position lost — <n>:**
 5. `Foo.kt` — anchor commit is gone (rebase/force-push), no `original_position` to fall back to.
@@ -546,9 +546,13 @@ the `voice` file when it is set; no apology paragraph and no new request — the
 thread already carries such a correction from you (a sweep posted it), only resolve.
 
 ```bash
-# the body goes through a private temp file, never a fixed path; remove it right after the call
+# One shell call from `umask` to `rm`: `$BODY` does not survive into the next call.
+# The body goes through a private temp file, never a fixed path. The reply is written through a quoted
+# heredoc, never inline: it quotes code and the author's words, and the shell must not expand them.
 umask 077; BODY=$(mktemp -t rereview-reply-XXXXXX)
-python3 -c 'import json, sys; json.dump({"body": sys.argv[1]}, open(sys.argv[2], "w"))' "<the reply>" "$BODY"   # an argument, so quotes in the text break nothing
+python3 -c 'import json, sys; json.dump({"body": sys.stdin.read().strip()}, open(sys.argv[1], "w"))' "$BODY" <<'REPLY'
+<the reply>
+REPLY
 # GitLab: the reply goes into the same discussion
 glab api -X POST "projects/<project>/merge_requests/<iid>/discussions/<discussion_id>/notes" --input "$BODY" -H "Content-Type: application/json"
 # GitHub: a reply to the thread's first comment, by its `databaseId` from Step 2

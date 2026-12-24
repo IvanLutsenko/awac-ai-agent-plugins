@@ -44,7 +44,7 @@ which codex claude
 ```
 
 With `--show`: print each key, its effective value, and where it came from (project / user / default);
-for a tracker key it is user or default, and a project value is listed as "ignored".
+for a tracker key and for `feedback` it is user or default, and a project value is listed as "ignored".
 Stop here.
 
 ## Step 2 — Ask (one question per key, current value as the default)
