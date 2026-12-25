@@ -22,6 +22,20 @@ git log --oneline -15 -- <file>
 git blame -L <start>,<end> -- <file>
 ```
 
+## What not to fetch
+
+You were given the diff. Fetching the same text again is the largest part of what this agent reads,
+and it adds nothing:
+- do not run a `git diff` or a `git show` whose output is the change under review;
+- open another revision — a candidate fix, the one blame points at, a parallel change — as often as the
+  check needs, but one file at a time: `git show <sha> -- <file>`. Blame prints the old path of a
+  renamed file: use that path, the new one shows nothing for a revision made before the rename;
+- to find who added a line the diff removes:
+  `git log --follow -S'<the code>' --format='%h %an %ad %s' -- <file>`. The oldest hit added it, a newer
+  one may be a removal; `--follow` keeps the search going past a rename. Do not use `git log -p` for
+  this: it prints every change the file ever had;
+- read a file by the line range that blame or the diff points at, not whole.
+
 ## What to look for
 
 - **Reverted fixes**: This change undoes something that was recently fixed. Check if the original fix commit message mentions a bug ticket.

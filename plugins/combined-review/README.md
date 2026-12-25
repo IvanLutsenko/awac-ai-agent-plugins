@@ -2,7 +2,7 @@
 
 Multi-agent code review with CodeRabbit CLI integration.
 
-**Version:** 1.26.0
+**Version:** 1.26.1
 
 ---
 
@@ -432,6 +432,18 @@ Every finding includes file path and line number:
 ---
 
 ## Changelog
+
+### 1.26.1
+
+- `/review` prints one line on a diff of 3000 changed lines or more: such a review costs several times
+  a usual one. It does not stop or split the diff.
+- `git-historian` no longer fetches the diff it was already given; it opens other revisions one file
+  at a time and reads the line range in question. Measured on real runs: re-fetched diffs and
+  whole-file reads were most of its input.
+- `/review-sweep` says how a reply reaches an existing thread: it fetches the thread ids and matches
+  the thread by file and content.
+- Replies into an existing thread (`/review`, `/rereview`, `/review-sweep`) go through a quoted
+  heredoc, so code quoted in them is not expanded by the shell.
 
 ### 1.26.0
 

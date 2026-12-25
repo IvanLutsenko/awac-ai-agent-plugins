@@ -305,6 +305,12 @@ revision under review.
 
 **If both the diff and the untracked list are empty — report and stop.**
 
+**A large diff costs several times a usual review.** Count the added and removed lines of the diff the
+agents will get (under `--since`, the delta). From 3000 up, print one line to the user before Step 4:
+`large diff: <N> changed lines — this review costs several times a usual one`. Then go on without
+asking, and give the agents the whole diff: no splitting and no dropped files because of its size.
+CodeRabbit's own split by directory (Agent 6) stays as written.
+
 Also gather:
 - List of changed files
 - Trusted policy rules — read **`CLAUDE.md` and `AGENTS.md`** (root + changed directories) from the
@@ -1129,14 +1135,19 @@ If the skipped finding adds something that thread misses — a different cause, 
 cover — offer to add a comment **to that same thread**, not a new one, and post it only on the
 user's go-ahead:
 ```bash
+# One shell call from `umask` to `rm`. The reply goes through a quoted heredoc into a private temp file,
+# never inline: it quotes code, and the shell must not expand it.
+umask 077; BODY=$(mktemp -t combined-review-reply-XXXXXX)
+python3 -c 'import json, sys; json.dump({"body": sys.stdin.read().strip()}, open(sys.argv[1], "w"))' "$BODY" <<'REPLY'
+<the reply>
+REPLY
 # GitLab: <discussion_id> is what the helper printed
-glab api -X POST "projects/<group%2Fproject>/merge_requests/<iid>/discussions/<discussion_id>/notes" \
-  -f body="..."
-
+glab api -X POST "projects/<group%2Fproject>/merge_requests/<iid>/discussions/<discussion_id>/notes" --input "$BODY" -H "Content-Type: application/json"
 # GitHub: reply to the thread's root comment id the helper printed
-gh api -X POST "repos/<owner>/<repo>/pulls/<number>/comments/<comment_id>/replies" \
-  -f body="..."
+gh api -X POST "repos/<owner>/<repo>/pulls/<number>/comments/<comment_id>/replies" --input "$BODY"
+rm "$BODY"
 ```
+Run the line of your forge only.
 If the finding only restates what's already in the thread, drop it and say nothing.
 
 End the whole post-threads message — after the skips — on the author line, as the report ends. The

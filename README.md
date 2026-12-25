@@ -142,9 +142,9 @@ Multi-agent code review with CodeRabbit CLI integration. 5 specialized agents �
 /review-stats --since 2026-01-01           # Posted threads: how many, resolved, 👍 / 👎, by source agent
 ```
 
-**Status:** ✅ Production Ready | **Version:** 1.26.0
+**Status:** ✅ Production Ready | **Version:** 1.26.1
 
-**What's New in 1.26.0:**
+**What's New in 1.26:**
 - `/review-stats`: how the threads posted with `+threads` were received — count, resolved share, 👍 and 👎, by source agent and severity. It reads the forge only; nothing is stored or sent elsewhere.
 - Every posted thread ends with a hidden marker naming the source agent and severity, so the count works whoever posted the thread.
 - `feedback: on` adds one visible line under each thread asking the reader to rate it. Off by default.

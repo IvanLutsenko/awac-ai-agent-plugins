@@ -162,7 +162,33 @@ posts or discards them. Nothing is carried over to the next sweep: it reads the 
   ```
   `--expected-head` is the head from the plan, not a fresh read: the helper refuses if the branch
   moved since the review, and skips lines that already carry a thread.
-- **Replies** go into the existing thread, one per thread.
+- **Replies** go into the existing thread, one per thread. The plan holds no thread ids, so fetch them,
+  pick the thread and post. Match by the file and by what the first comment says. The line is only a
+  tiebreaker: the report cites the line at head, and the thread keeps the line it was posted on, which
+  moves when the author changes the code and is empty on GitHub once the thread is outdated; a rename
+  changes the path as well. A thread you cannot match to exactly one fetched thread gets no reply: name
+  it in the report.
+
+```bash
+# GitLab: the id of the discussion whose notes[0] is yours, in that file, saying that
+glab api --paginate "projects/<group%2Fproject>/merge_requests/<iid>/discussions?per_page=100"
+# GitHub: the numeric id of the first comment of your thread (yours, with no in_reply_to_id)
+gh api --paginate "repos/<owner>/<repo>/pulls/<number>/comments?per_page=100"
+```
+```bash
+# One shell call from `umask` to `rm`: `$BODY` does not survive into the next call. The reply goes
+# through a quoted heredoc, never inline: it quotes code and the author's words.
+umask 077; BODY=$(mktemp -t sweep-reply-XXXXXX)
+python3 -c 'import json, sys; json.dump({"body": sys.stdin.read().strip()}, open(sys.argv[1], "w"))' "$BODY" <<'REPLY'
+<the reply>
+REPLY
+glab api -X POST "projects/<group%2Fproject>/merge_requests/<iid>/discussions/<discussion id>/notes" --input "$BODY" -H "Content-Type: application/json"
+gh api -X POST "repos/<owner>/<repo>/pulls/<number>/comments/<comment id>/replies" --input "$BODY"
+rm "$BODY"
+```
+
+  Run the line of your forge only, and the second block as one shell call, flush left as written:
+  an indented `REPLY` does not end the heredoc.
 - **Resolves and approvals** — `/rereview <N> -new +resolve` when only resolves were confirmed (the
   sweep has just reviewed the new code), and `/rereview <N> +resolve +approve` when the user confirmed the
   approval. `+approve` runs `/rereview`'s new-code pass once more (approval needs it, `-new` blocks it),
