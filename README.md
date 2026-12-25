@@ -95,7 +95,10 @@ Multi-platform crash analysis for Android & iOS with git blame forensics, code-l
 /crash-config                       # Configure plugin settings
 ```
 
-**Status:** ✅ Production Ready | **Version:** 4.4.7
+**Status:** ✅ Production Ready | **Version:** 4.4.8
+
+**What's New in 4.4.8:**
+- Firebase MCP no longer runs out of memory in large repositories (it connected but exposed no tools): without `firebase.json` or `.firebaserc` the project directory is no longer scanned. The server exposes only the tools the plugin needs.
 
 **What's New in 4.4.7:**
 - Quality gate: the forensics agent writes its full report to a file, and the validator checks that file — the orchestrator no longer retypes the report. No manual pass on a failed validation. The validator now reads `**Assignee**: value` lines and `File.kt:77` stack lines, which failed full live reports.

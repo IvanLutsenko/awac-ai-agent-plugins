@@ -2,7 +2,7 @@
 
 Crash log analysis with root cause identification, code-level fixes, and developer assignment via git blame.
 
-**Version:** 4.4.7 — Android & iOS
+**Version:** 4.4.8 — Android & iOS
 
 ---
 
@@ -125,7 +125,7 @@ The plugin tries paths in order: MCP fast-path → MCP via fetcher → REST fall
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                      crashlytics v4.4.7                         │
+│                      crashlytics v4.4.8                         │
 └─────────────────────────────────────────────────────────────────┘
                               │
               ┌───────────────┴───────────────┐
@@ -257,7 +257,7 @@ Compact format for copy-paste into a ticket, including stack trace, fix (before/
      "mcpServers": {
        "firebase": {
          "command": "sh",
-         "args": ["-c", "NODE_OPTIONS='--max-old-space-size=4096' npx -y firebase-tools@15 mcp"]
+         "args": ["-c", "[ -e firebase.json ] || [ -e .firebaserc ] || set -- --dir \"${CLAUDE_PLUGIN_ROOT}\"; NODE_OPTIONS='--max-old-space-size=4096' npx -y firebase-tools@15 mcp --tools crashlytics_get_issue,crashlytics_list_events,crashlytics_batch_get_events,crashlytics_get_report,crashlytics_list_notes,crashlytics_create_note,crashlytics_delete_note,crashlytics_update_issue,firebase_get_environment,firebase_list_apps,firebase_list_projects,firebase_get_project,firebase_get_sdk_config \"$@\""]
        }
      }
    }
@@ -310,6 +310,11 @@ MCP is also used for **project/app discovery** (`firebase_get_environment`, `fir
 ---
 
 ## Changelog
+
+### 4.4.8
+- **Fixed:** the Firebase MCP server connected but exposed no tools in large repositories. On `tools/list`, `firebase-tools` 15 looks for a Crashlytics dependency by globbing the whole project directory. With several git worktrees inside the repository this used up the 4 GB heap and the server crashed. When the working directory has no `firebase.json` and no `.firebaserc`, the launcher now passes `--dir ${CLAUDE_PLUGIN_ROOT}`, so only the plugin folder is scanned. The project set with `firebase use` is still found. Repositories that have one of these files are scanned as before, because the CLI needs them to resolve aliases and accounts.
+- **Changed:** the server exposes only the 13 tools listed in `--tools` (Crashlytics plus read-only project info) instead of every detected Firebase feature. `firebase_update_environment` is left out on purpose: it stores a project directory that overrides `--dir`. Set the project with `firebase use` or `/crash-config`.
+- **Tests:** `tests/test_crashlytics_mcp_launcher.py` runs the launcher command from `.mcp.json` against a stub `npx`.
 
 ### 4.4.7
 - **Fixed:** `validate-report.py` failed reports in the format the forensics agents actually produce. `**Assignee**: Jane Doe` (label and value on one line) was not read as a section, and `` `FragmentExt.kt:77` `` did not count as a stack line with a line number. A full live report scored 12/14. Inline labels are now sections when the label is a known section name, and the first occurrence wins, so the JIRA Brief does not overwrite the detailed section. New fixture `sample-inline-headers.md`.
