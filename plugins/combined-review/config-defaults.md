@@ -68,9 +68,9 @@ the review pass cheaper than your everyday model, for example `gpt-6.2-sol` and 
 then the evidence. What gets found and the terminal report stay as they are. It is personal, so keep it
 in the user-level file.
 
-**`feedback`** — `off` (default) or `on`. With `on`, every thread `+threads` posts ends with one visible line
-asking the reader to rate the finding with 👍 or 👎. The threads go out under your own account, so the line
-is yours to switch on: the key is read from the user-level file only, never from a project file, which can
+**`feedback`** — `on` or `off`; `feedback` default: `off`. With `on`, every thread `+threads` posts ends with one visible line
+asking the reader to rate the finding with 👍 or 👎. The threads go out under your own account, so the choice
+is yours: the key is read from the user-level file only, never from a project file, which can
 come from the branch under review. `/review-stats` counts reactions and resolved threads with either value: the hidden
 marker it finds threads by is always written.
 

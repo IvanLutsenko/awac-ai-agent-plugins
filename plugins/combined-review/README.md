@@ -2,7 +2,7 @@
 
 Multi-agent code review with CodeRabbit CLI integration.
 
-**Version:** 1.26.1
+**Version:** 1.26.2
 
 ---
 
@@ -170,9 +170,9 @@ The first output line names the repository counted (the one `origin` points at);
 date. On an active repository the run takes minutes: the calls go in turn, one per PR on GitHub, two or
 more per MR on GitLab.
 
-Set `feedback: on` to end each posted thread with one visible line asking the reader to rate it. It is
-off by default: the threads go out under your own account. Reactions and resolved threads are counted
-with either value.
+With `feedback: on` each posted thread ends with one visible line asking the reader to rate it;
+`feedback` default: `off`. The threads go out under your own account, so the key is read from your
+user-level file only. Reactions and resolved threads are counted with either value.
 
 What the numbers leave out: a review without `+threads` leaves nothing on the forge; threads posted
 before 1.26.0 carry no marker; a thread edited on the forge so that text follows the marker is no
@@ -433,6 +433,12 @@ Every finding includes file path and line number:
 
 ## Changelog
 
+### 1.26.2
+
+- The default of `feedback` is written the same way in the command and config texts, and
+  `/review-sweep` says a missing key takes that default.
+  The default itself is unchanged.
+
 ### 1.26.1
 
 - `/review` prints one line on a diff of 3000 changed lines or more: such a review costs several times
@@ -457,7 +463,7 @@ Every finding includes file path and line number:
   `severity` and `class` (what kind of defect, from a fixed list), one lowercase name each; a value that is not stops the run before anything is posted.
   The collector counts a comment only when the marker ends its body, so a marker copied from a diff or
   quoted by a person mid-comment is not one.
-- `feedback: on|off` (default `off`) and the helpers' `--footer`: one visible line under each posted
+- `feedback: on|off` and the helpers' `--footer`: one visible line under each posted
   thread asking the reader to rate it. The footer is neutralized like the body.
 - Not counted: reviews without `+threads`, threads posted before 1.26.0, the poster's own reactions.
 - The marker says what it is: after the fields it carries a fixed note for whoever opens the comment for

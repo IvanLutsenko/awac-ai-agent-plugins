@@ -64,8 +64,8 @@ Stop here.
 5. **Voice for posted threads** — empty (default: threads carry the agents' wording) or a path to a
    file describing how the user writes review comments, e.g. `~/.claude/skills/my-voice/SKILL.md`.
    Only `+threads` uses it. Personal by nature — put it in the user-level file, not a shared project one.
-6. **Feedback line** — `off` (default) or `on`: `+threads` ends every posted thread with one visible line
-   asking the reader to rate the finding with 👍 or 👎. `/review-stats` reads the reactions.
+6. **Feedback line** — `on` or `off`; `feedback` default: `off`. With `on`, `+threads` ends every posted
+   thread with one visible line asking the reader to rate the finding with 👍 or 👎. `/review-stats` reads the reactions.
    Read from the user-level file only: with `--project`, do not ask this one and do not write the key.
 7. **Localization check** — `on` (default) or `off`: `code-reviewer` also checks changed user-visible
    text — a string missing in another locale, a hardcoded string, mismatched placeholders. `off` suits a

@@ -146,7 +146,8 @@ posts or discards them. Nothing is carried over to the next sweep: it reads the 
 ## Step 4 — Post (`+post` or the user's explicit go-ahead, and only what they confirm)
 
 - **New threads** — write the confirmed findings to a threads JSON (`path`, `line`, `body`, plus `source`,
-  `severity` and `class` as `/review` Step 7 describes; with `feedback: on`, the same `--footer`) in a
+  `severity` and `class` as `/review` Step 7 describes; with `feedback` on, the same `--footer`; the key comes from the user-level file only, and a missing
+  key takes the default `/review` Step 0 states, which is not always `off`) in a
   private temp dir (`umask 077`, `mktemp -d`) and post it with the helper of that forge:
   ```bash
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/post-github-pr-threads.py" \

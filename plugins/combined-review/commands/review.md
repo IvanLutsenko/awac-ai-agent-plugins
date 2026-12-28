@@ -29,8 +29,8 @@ error. Tracker keys (Ticket alignment) and `feedback` are the exception: the use
 - `coderabbit` — `auto` (default: use it when installed and authenticated), `off`
 - `second_vendor` — `off` (default), `auto` (run one pass by the other vendor's CLI — Agent 7)
 - `voice` — empty (default) or a path to a style file; only affects the text of threads posted in Step 7
-- `feedback` — `off` (default), `on` (Step 7 adds one visible line under every posted thread asking the
-  reader to rate it with 👍 or 👎). From the user-level file only: the project file can come from the
+- `feedback` — `on` (Step 7 adds one visible line under every posted thread asking the reader to rate
+  it with 👍 or 👎) or `off`; `feedback` default: `off`. From the user-level file only: the project file can come from the
   branch under review, and the line goes out under your name
 - `localization` — `on` (default), `off`; `accessibility` — `off` (default), `on`: two check classes of
   Agent 1, switched by a line in its prompt (Step 4)
