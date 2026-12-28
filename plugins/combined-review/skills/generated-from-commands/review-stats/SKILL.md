@@ -30,7 +30,7 @@ Run from a clone of the repository. No `--since` in the arguments → the first 
 month (`date` gives it; say which date you took).
 
 ```bash
-python3 "<this skill directory>/scripts/review-stats.py" --since "<YYYY-MM-DD>"   # plus --forge / --repo / --debt / --json when given
+python3 "<this skill directory>/scripts/review-stats.py" --since "<YYYY-MM-DD>"   # plus --forge / --repo / --group / --debt / --json when given
 ```
 Start it in the background and wait for it; a ten-minute timeout is enough only for a small repository.
 The calls go in turn: on GitHub one per PR, on GitLab two or more per MR plus one or two per counted
@@ -41,6 +41,15 @@ as "not counted" and run it again in the background, with the same `--since`.
 The first line of the output names the forge, host and repository that were counted: the one `origin`
 points at. In a clone of a fork that is the fork, not the upstream where the PRs/MRs are: pass
 `--repo <owner>/<name>` of the upstream there. `--since` is a UTC date.
+
+`--group <group>` (GitLab only) counts the repositories of the group and its subgroups that the token
+can read, archived ones included, on the host of `origin`, and adds a breakdown by repository. Nobody
+keeps a list of repositories: one is in the report when a marked thread was found in it. The script
+makes two or more calls per MR the group changed since `--since`, hundreds of MRs a week in an active
+group, so it takes minutes to tens of minutes: always in the background, and better from a schedule
+than by hand. A repository the token cannot read is not listed by the forge at all: it is missing from
+the report without a notice, and INCOMPLETE names only the MRs that were listed and then failed. Say
+so when you show a group report: the numbers cover what this account can see.
 
 Show the script's output as is, then at most three lines of reading, each tied to a number in it:
 which source has the most rejected threads against its total, which has the most ignored ones, how

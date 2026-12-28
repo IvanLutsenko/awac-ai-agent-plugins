@@ -17,11 +17,16 @@ What a row counts, per thread and never per reaction:
   unrated  - no thumbs either way.
 
 Usage (from a clone of the repository; it counts the repository `origin` points at):
-    review-stats.py --since 2026-01-01 [--forge github|gitlab] [--repo OWNER/NAME] [--debt] [--json]
+    review-stats.py --since 2026-01-01 [--forge github|gitlab] [--repo OWNER/NAME | --group GROUP] [--debt] [--json]
 
 `--debt` lists the threads left unresolved on merged PRs/MRs, with links. It reads only.
 
 `--repo` names the repository to count when `origin` is a fork of it.
+`--group` (GitLab) counts the repositories of a group and its subgroups that the token can read,
+archived ones included, on the host of `origin`: no list of repositories is kept anywhere, a
+repository is in the report when a marked thread was found in it. A repository the token cannot
+read is simply not listed by the forge: it is missing from the report without any notice.
+Two or more calls per MR the group changed since `--since`, so this is a job for a schedule.
 A PR/MR the forge fails to return is skipped, listed under INCOMPLETE, and the exit code is 1.
 
 `--since` is a UTC date. The calls go in turn: on GitHub one per PR, on GitLab two or more per
@@ -79,7 +84,7 @@ def thread(pr, body, created, poster, resolved, reactions, merged=False, replies
             "reacted": len(others), "merged": bool(merged), "replies": replies, "url": url}
 
 
-def aggregate(threads):
+def aggregate(threads, repos=False):
     def row(items):
         # threads, not reactions: five thumbs on one thread are one opinion about one finding
         return {"threads": len(items), "resolved": sum(t["resolved"] for t in items),
@@ -95,6 +100,7 @@ def aggregate(threads):
     return {"prs": len({t["pr"] for t in threads}), "posters": len({t["poster"] for t in threads}),
             "total": row(threads), "by_source": by("source"), "by_severity": by("severity"),
             "by_class": by("class"),
+            **({"by_repo": by("repo")} if repos else {}),  # group mode: present even when empty
             "rejected_threads": [{k: t[k] for k in ("pr", "source", "severity", "class", "url")}
                                  for t in threads if t["down"] > t["up"]],
             # the reviewer's follow-up list: nobody closed these before the merge
@@ -164,7 +170,20 @@ def gitlab_threads(repo, since, unread):
     return out
 
 
-def gitlab_mr_threads(proj, mr, since):
+def gitlab_group_threads(group, since, unread):
+    out = []
+    mrs = sweep.glab_pages(f"groups/{quote(group, safe='')}/merge_requests?state=all&scope=all&non_archived=false"
+                           f"&updated_after={quote(since.isoformat())}")
+    for mr in {m["id"]: m for m in mrs}.values():  # by global id: iids repeat across the group's projects
+        name = mr["references"]["full"]  # `group/project!12`: what the report and INCOMPLETE call it
+        try:
+            out += gitlab_mr_threads(str(mr["project_id"]), mr, since, name)
+        except SystemExit as e:
+            unread.append({"pr": name, "error": str(e.code)})
+    return out
+
+
+def gitlab_mr_threads(proj, mr, since, name=None):
     out = []
     for d in sweep.glab_pages(f"projects/{proj}/merge_requests/{mr['iid']}/discussions"):
         n = (d.get("notes") or [None])[0]
@@ -177,17 +196,21 @@ def gitlab_mr_threads(proj, mr, since):
         poster = (n.get("author") or {}).get("username")
         # a reply from the poster (a second finding added to the thread, a ping) is not an answer
         replies = sum(not x.get("system") and (x.get("author") or {}).get("username") != poster for x in d["notes"][1:])
-        out.append((mr["iid"], n["body"], n["created_at"], poster,
+        out.append((name or mr["iid"], n["body"], n["created_at"], poster,
                     n.get("resolved"), reactions, mr.get("state") == "merged", replies,
                     f"{mr.get('web_url', '')}#note_{n['id']}"))
     return out
 
 
-def collect(forge, repo, since, unread=None):
-    """Counted threads. PRs/MRs the forge failed to return go to `unread` as {pr, error}."""
-    raw = (github_threads if forge == "github" else gitlab_threads)(repo, since, [] if unread is None else unread)
-    threads = [thread(*r) for r in raw]
-    return [t for t in threads if t and sweep.ts(t["created"]) >= since]
+def collect(forge, repo, since, unread=None, group=False):
+    """Counted threads. PRs/MRs the forge failed to return go to `unread` as {pr, error}.
+    With `group`, `repo` is a GitLab group and every thread names its repository."""
+    read = gitlab_group_threads if group else github_threads if forge == "github" else gitlab_threads
+    threads = [thread(*r) for r in read(repo, since, [] if unread is None else unread)]
+    threads = [t for t in threads if t and sweep.ts(t["created"]) >= since]
+    for t in threads if group else ():
+        t["repo"] = t["pr"].rsplit("!", 1)[0]
+    return threads
 
 
 # --- output ---------------------------------------------------------------------------------------
@@ -202,6 +225,10 @@ def render(stats, since):
     if not t["threads"]:
         if stats.get("unread"):
             return "\n".join(lines)
+        if "by_repo" in stats:
+            return "\n".join(lines + [
+                "No marked threads found. Either nothing was posted with +threads by plugin 1.26.0 or later,",
+                "or the token cannot read the repositories of this group where it was."])
         return "\n".join(lines + [
             "No marked threads found. Either nothing was posted with +threads by plugin 1.26.0 or later,",
             "or the PRs/MRs live in another repository than the one named above (a fork's upstream)."])
@@ -213,9 +240,12 @@ def render(stats, since):
                 f"rejected {r['rejected']:>3}   ignored {r['ignored']:>3}   unrated {r['unrated']:>3}")
 
     lines.append(line("total", t))
-    for title, key in (("By source:", "by_source"), ("By severity:", "by_severity"), ("By class:", "by_class")):
-        lines.append(title)
-        lines += [line(k, r) for k, r in stats[key].items()]
+    for title, key in (("By source:", "by_source"), ("By severity:", "by_severity"), ("By class:", "by_class"),
+                       ("By repository:", "by_repo")):
+        if stats.get(key):
+            lines.append(title)
+            width = max(map(len, stats[key]))  # a repository path is longer than an agent name
+            lines += [line(k.ljust(width), r) for k, r in stats[key].items()]
     if stats["rejected_threads"]:
         lines.append("Rejected (more thumbs-down than thumbs-up) - read these before changing the reviewer rules:")
         lines += [f"  {r['source']} {r['class']} {r['url'] or r['pr']}" for r in stats["rejected_threads"]]
@@ -240,7 +270,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--since", required=True, help="YYYY-MM-DD, UTC; threads created on or after it")
     ap.add_argument("--forge", choices=["github", "gitlab"])
-    ap.add_argument("--repo", help="OWNER/NAME to count when `origin` is a fork of it")
+    where = ap.add_mutually_exclusive_group()
+    where.add_argument("--repo", help="OWNER/NAME to count when `origin` is a fork of it")
+    where.add_argument("--group", help="GitLab group: count every repository in it and its subgroups")
     ap.add_argument("--debt", action="store_true", help="list the threads left open on merged PRs/MRs")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
@@ -249,10 +281,15 @@ def main():
     except ValueError:
         sys.exit(f"--since wants YYYY-MM-DD, got {a.since!r}")
     forge, host, repo = sweep.detect(a.forge)
-    repo = a.repo or repo
+    group = a.group is not None
+    if group and not a.group.strip():  # an unset variable in a scheduled job must not count `origin` instead
+        sys.exit("--group wants a group path, got an empty value")
+    if group and forge != "gitlab":
+        sys.exit("--group reads a GitLab group; on GitHub run it per repository with --repo")
+    repo = a.group if group else a.repo or repo
     unread = []
-    threads = collect(forge, repo, since, unread=unread)
-    stats = {"forge": forge, "host": host, "repo": repo, "since": a.since, "unread": unread, "debt": a.debt, **aggregate(threads)}
+    threads = collect(forge, repo, since, unread=unread, **({"group": True} if group else {}))
+    stats = {"forge": forge, "host": host, "repo": repo, "since": a.since, "unread": unread, "debt": a.debt, **aggregate(threads, repos=group)}
     print(json.dumps(stats, indent=2) if a.json else "\n".join(x for x in (render(stats, a.since), incomplete(unread)) if x))
     sys.exit(1 if unread else 0)
 

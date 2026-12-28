@@ -2,7 +2,7 @@
 
 Multi-agent code review with CodeRabbit CLI integration.
 
-**Version:** 1.26.2
+**Version:** 1.27.0
 
 ---
 
@@ -148,6 +148,7 @@ push landed before replying, and never resolves a thread on your own PR/MR.
 /review-stats --since 2026-01-01    # ...since a date
 /review-stats --json                # the same numbers as JSON
 /review-stats --repo owner/name     # count the upstream when origin is a fork
+/review-stats --group my-group      # GitLab: the repositories of a group you can read, broken down by repository
 /review-stats --debt                # also list the threads left open on merged PRs/MRs
 ```
 
@@ -432,6 +433,13 @@ Every finding includes file path and line number:
 ---
 
 ## Changelog
+
+### 1.27.0
+
+- `/review-stats --group <group>` (GitLab): counts the repositories of a group and its subgroups that
+  the token can read, archived ones included, from one listing, and adds a breakdown by repository.
+  No list of repositories is kept: a repository is in the report when a marked thread was found in
+  it. Two or more calls per MR the group changed in the window, so it is meant for a schedule.
 
 ### 1.26.2
 

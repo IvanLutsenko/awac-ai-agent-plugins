@@ -142,7 +142,10 @@ Multi-agent code review with CodeRabbit CLI integration. 5 specialized agents �
 /review-stats --since 2026-01-01           # Posted threads: how many, resolved, 👍 / 👎, by source agent
 ```
 
-**Status:** ✅ Production Ready | **Version:** 1.26.2
+**Status:** ✅ Production Ready | **Version:** 1.27.0
+
+**What's New in 1.27:**
+- `/review-stats --group <group>` (GitLab): the repositories of a group the token can read in one run, with a breakdown by repository; no list of repositories to maintain.
 
 **What's New in 1.26:**
 - `/review-stats`: how the threads posted with `+threads` were received — count, resolved share, 👍 and 👎, by source agent and severity. It reads the forge only; nothing is stored or sent elsewhere.

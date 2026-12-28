@@ -394,6 +394,84 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(stats.incomplete([]), "")
 
 
+class GroupTest(unittest.TestCase):
+    """`--group`: one listing for the whole group, a repository appears when a marked thread was found in it."""
+
+    def collect(self):
+        asked = []
+
+        def glab_pages(path):
+            asked.append(path)
+            if path.startswith("groups/"):
+                a = {"id": 100, "iid": 5, "project_id": 31, "state": "merged", "web_url": "https://gl/g/a/-/merge_requests/5",
+                     "references": {"full": "g/a!5"}}
+                b = {"id": 200, "iid": 5, "project_id": 32, "state": "opened", "web_url": "https://gl/g/sub/b/-/merge_requests/5",
+                     "references": {"full": "g/sub/b!5"}}
+                broken = {"id": 300, "iid": 9, "project_id": 33, "references": {"full": "g/c!9"}}
+                return [broken, a, b, a]
+            if path.startswith("projects/33/"):
+                raise SystemExit("403")
+            if path.endswith("/discussions"):
+                body = ("x" if "projects/31/" in path else "y") + mark("code-reviewer", "finding")
+                return [{"notes": [{"id": 1, "body": body, "created_at": "2026-03-02T10:00:00Z", "author": {"username": "rev"}}]}]
+            return []
+
+        self.unread = []
+        with patch.object(stats.sweep, "glab_pages", side_effect=glab_pages):
+            return stats.collect("gitlab", "g/top", SINCE, unread=self.unread, group=True), asked
+
+    def test_group_listing_feeds_per_project_reads_and_names_each_repository(self):
+        threads, asked = self.collect()
+        self.assertTrue(asked[0].startswith("groups/g%2Ftop/merge_requests?"), asked[0])
+        # non_archived: the forge's default leaves archived projects out
+        for part in ("state=all", "scope=all", "non_archived=false", "updated_after=2026-03-01"):
+            self.assertIn(part, asked[0])
+        # same iid in two projects is two MRs; the one listed twice is read once; by project id, not by path
+        self.assertEqual(sorted(p for p in asked if p.endswith("/discussions")),
+                         ["projects/31/merge_requests/5/discussions", "projects/32/merge_requests/5/discussions",
+                          "projects/33/merge_requests/9/discussions"])
+        self.assertEqual(sorted((t["pr"], t["repo"]) for t in threads), [("g/a!5", "g/a"), ("g/sub/b!5", "g/sub/b")])
+        self.assertEqual(self.unread, [{"pr": "g/c!9", "error": "403"}])  # named with its repository; the rest still read
+        s = stats.aggregate(threads, repos=True)
+        self.assertEqual(s["prs"], 2)
+        self.assertEqual(sorted(t["url"] for t in threads),
+                         ["https://gl/g/a/-/merge_requests/5#note_1", "https://gl/g/sub/b/-/merge_requests/5#note_1"])
+        self.assertEqual({k: r["threads"] for k, r in s["by_repo"].items()}, {"g/a": 1, "g/sub/b": 1})
+        text = stats.render({"forge": "gitlab", "host": "h", "repo": "g/top", **s}, "2026-03-01")
+        self.assertIn("By repository:\n  g/a      ", text)  # padded to the longest path, `g/sub/b`
+
+    def test_one_repository_report_has_no_repository_breakdown(self):
+        one = stats.thread(1, "x" + mark("codex", "finding"), "2026-03-02T10:00:00Z", "rev", False, [])
+        self.assertNotIn("by_repo", stats.aggregate([one]))
+        # a group with nothing in it still has the key: a scheduled reader must not fail in an empty week
+        empty = stats.aggregate([], repos=True)
+        self.assertEqual(empty["by_repo"], {})
+        text = stats.render({"forge": "gitlab", "host": "h", "repo": "g/top", **empty}, "2026-03-01")
+        self.assertIn("cannot read the repositories of this group", text)
+        self.assertNotIn("fork", text)
+
+    def test_group_argument_names_the_group_and_is_gitlab_only_and_excludes_repo(self):
+        def run(forge, *argv):
+            out, err = io.StringIO(), io.StringIO()
+            with patch.object(stats.sweep, "detect", return_value=(forge, "git.example", "g/p")), \
+                    patch.object(stats, "collect", return_value=[]) as collect, patch("sys.argv", ["x", *argv]), \
+                    redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                stats.main()
+            return out.getvalue(), cm.exception.code, collect
+
+        text, code, collect = run("gitlab", "--since", "2026-03-01", "--group", "g/top")
+        self.assertTrue(text.startswith("gitlab git.example g/top\n"))
+        self.assertEqual((collect.call_args.args[:2], collect.call_args.kwargs["group"]), (("gitlab", "g/top"), True))
+        _, code, collect = run("github", "--since", "2026-03-01", "--group", "org")
+        self.assertIn("--group reads a GitLab group", str(code))
+        collect.assert_not_called()
+        _, code, collect = run("gitlab", "--since", "2026-03-01", "--group", "g", "--repo", "g/p")
+        self.assertEqual(code, 2)  # argparse: not both
+        _, code, collect = run("gitlab", "--since", "2026-03-01", "--group", "")
+        self.assertIn("empty value", str(code))  # not a silent report on the repository of origin
+        collect.assert_not_called()
+
+
 class MainTest(unittest.TestCase):
     def run_main(self, *argv, unread=()):
         out = io.StringIO()
