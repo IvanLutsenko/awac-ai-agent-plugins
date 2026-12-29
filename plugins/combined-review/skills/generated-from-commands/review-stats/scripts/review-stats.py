@@ -19,8 +19,10 @@ What a row counts, per thread and never per reaction:
 Usage (from a clone of the repository; it counts the repository `origin` points at):
     review-stats.py --since 2026-01-01 [--forge github|gitlab] [--repo OWNER/NAME | --group GROUP] [--merged] [--debt] [--json]
 
-`--merged` counts only the threads on merged PRs/MRs: on one still in review the share of resolved
-threads says nothing yet.
+`--merged` counts the PRs/MRs merged on or after `--since`, with every marked thread on them whatever
+its date: on one still in review the share of resolved threads says nothing yet.
+
+`--json` also carries `threads`: one record per counted thread (no logins), for a caller that keeps them.
 
 `--debt` lists the threads left unresolved on merged PRs/MRs, with links. It reads only.
 
@@ -29,7 +31,8 @@ threads says nothing yet.
 archived ones included, on the host of `origin`: no list of repositories is kept anywhere, a
 repository is in the report when a marked thread was found in it. A repository the token cannot
 read is simply not listed by the forge: it is missing from the report without any notice.
-Two or more calls per MR the group changed since `--since`, so this is a job for a schedule.
+Two or more calls per MR the group changed since `--since` (with `--merged`: per MR merged since it),
+so this is a job for a schedule.
 A PR/MR the forge fails to return is skipped, listed under INCOMPLETE, and the exit code is 1.
 
 `--since` is a UTC date. The calls go in turn: on GitHub one per PR, on GitLab two or more per
@@ -43,6 +46,7 @@ Not counted, by construction:
   - a reaction the poster put on their own thread.
 """
 import argparse, importlib.util, json, re, sys
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -84,7 +88,18 @@ def thread(pr, body, created, poster, resolved, reactions, merged=False, replies
             "source": fields.get("source", "unknown"), "severity": fields.get("severity", "unknown"),
             "class": fields.get("class", "unclassified"),
             "up": others.count("up"), "down": others.count("down"),
-            "reacted": len(others), "merged": bool(merged), "replies": replies, "url": url}
+            "reacted": len(others), "merged": bool(merged), "replies": replies, "url": url,
+            "merged_at": merged if isinstance(merged, str) else None}
+
+
+RECORD = ("repo", "pr", "url", "created", "merged_at", "source", "severity", "class", "resolved", "up", "down",
+          "reacted", "replies", "merged")  # no poster: the report is about agents, not people
+EVER = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def merged_since(pr, since):
+    """Is this PR/MR merged on or after `since`? The filter of --merged."""
+    return bool(pr.get("merged_at")) and sweep.ts(pr["merged_at"]) >= since
 
 
 def aggregate(threads, repos=False):
@@ -104,6 +119,7 @@ def aggregate(threads, repos=False):
             "total": row(threads), "by_source": by("source"), "by_severity": by("severity"),
             "by_class": by("class"),
             **({"by_repo": by("repo")} if repos else {}),  # group mode: present even when empty
+            "threads": [{k: t[k] for k in RECORD if k in t} for t in threads],
             "rejected_threads": [{k: t[k] for k in ("pr", "source", "severity", "class", "url")}
                                  for t in threads if t["down"] > t["up"]],
             # the reviewer's follow-up list: nobody closed these before the merge
@@ -121,7 +137,7 @@ GH_NAMES = {"THUMBS_UP": "up", "THUMBS_DOWN": "down"}
 GL_NAMES = {"thumbsup": "up", "thumbsdown": "down"}
 
 
-def github_threads(repo, since, unread):
+def github_threads(repo, since, unread, merged=False):
     owner, name = repo.split("/")
     out = []
     # ponytail: lists every PR of the repo and filters here; switch to the search API when that gets slow
@@ -129,10 +145,10 @@ def github_threads(repo, since, unread):
     # moves to a page already read and is lost. By number: a new PR shifts one onto the next page.
     listed = sweep.gh_pages(f"repos/{repo}/pulls?state=all&per_page=100")
     for pr in {p["number"]: p for p in listed}.values():
-        if sweep.ts(pr["updated_at"]) < since:
+        if sweep.ts(pr["updated_at"]) < since or (merged and not merged_since(pr, since)):
             continue
         try:
-            out += github_pr_threads(owner, name, pr, since)
+            out += github_pr_threads(owner, name, pr, EVER if merged else since)
         except SystemExit as e:  # one unreadable PR must not cost the whole report: named, not counted
             unread.append({"pr": pr["number"], "error": str(e.code)})
     return out
@@ -161,26 +177,30 @@ def github_pr_threads(owner, name, pr, since):
         after = page["pageInfo"]["endCursor"]
 
 
-def gitlab_threads(repo, since, unread):
+def gitlab_threads(repo, since, unread, merged=False):
     proj = quote(repo, safe="")
     out = []
     mrs = sweep.glab_pages(f"projects/{proj}/merge_requests?state=all&updated_after={quote(since.isoformat())}")
     for mr in {m["iid"]: m for m in mrs}.values():  # by iid: a page shift can list one MR twice
+        if merged and not merged_since(mr, since):
+            continue
         try:
-            out += gitlab_mr_threads(proj, mr, since)
+            out += gitlab_mr_threads(proj, mr, EVER if merged else since)
         except SystemExit as e:  # one unreadable MR must not cost the whole report: named, not counted
             unread.append({"pr": mr["iid"], "error": str(e.code)})
     return out
 
 
-def gitlab_group_threads(group, since, unread):
+def gitlab_group_threads(group, since, unread, merged=False):
     out = []
     mrs = sweep.glab_pages(f"groups/{quote(group, safe='')}/merge_requests?state=all&scope=all&non_archived=false"
                            f"&updated_after={quote(since.isoformat())}")
     for mr in {m["id"]: m for m in mrs}.values():  # by global id: iids repeat across the group's projects
+        if merged and not merged_since(mr, since):
+            continue
         name = mr["references"]["full"]  # `group/project!12`: what the report and INCOMPLETE call it
         try:
-            out += gitlab_mr_threads(str(mr["project_id"]), mr, since, name)
+            out += gitlab_mr_threads(str(mr["project_id"]), mr, EVER if merged else since, name)
         except SystemExit as e:
             unread.append({"pr": name, "error": str(e.code)})
     return out
@@ -200,17 +220,18 @@ def gitlab_mr_threads(proj, mr, since, name=None):
         # a reply from the poster (a second finding added to the thread, a ping) is not an answer
         replies = sum(not x.get("system") and (x.get("author") or {}).get("username") != poster for x in d["notes"][1:])
         out.append((name or mr["iid"], n["body"], n["created_at"], poster,
-                    n.get("resolved"), reactions, mr.get("state") == "merged", replies,
+                    n.get("resolved"), reactions, mr.get("merged_at") or mr.get("state") == "merged", replies,
                     f"{mr.get('web_url', '')}#note_{n['id']}"))
     return out
 
 
-def collect(forge, repo, since, unread=None, group=False):
+def collect(forge, repo, since, unread=None, group=False, merged=False):
     """Counted threads. PRs/MRs the forge failed to return go to `unread` as {pr, error}.
-    With `group`, `repo` is a GitLab group and every thread names its repository."""
+    With `group`, `repo` is a GitLab group and every thread names its repository.
+    With `merged`, `since` is the earliest merge date and a thread's own date does not matter."""
     read = gitlab_group_threads if group else github_threads if forge == "github" else gitlab_threads
-    threads = [thread(*r) for r in read(repo, since, [] if unread is None else unread)]
-    threads = [t for t in threads if t and sweep.ts(t["created"]) >= since]
+    threads = [thread(*r) for r in read(repo, since, [] if unread is None else unread, **({"merged": True} if merged else {}))]
+    threads = [t for t in threads if t and (merged or sweep.ts(t["created"]) >= since)]
     for t in threads if group else ():
         t["repo"] = t["pr"].rsplit("!", 1)[0]
     return threads
@@ -223,15 +244,16 @@ SHARE_FROM = 5
 def render(stats, since):
     t = stats["total"]
     lines = [f"{stats['forge']} {stats['host']} {stats['repo']}",
-             f"combined-review threads since {since} UTC: {t['threads']} on {stats['prs']} "
-             f"{'merged ' if stats.get('merged_only') else ''}PR/MR, "
-             f"posted by {stats['posters']} reviewer(s)"]
+             (f"combined-review threads on PR/MR merged since {since} UTC: {t['threads']} on {stats['prs']} PR/MR, "
+              if stats.get("merged_only") else
+              f"combined-review threads since {since} UTC: {t['threads']} on {stats['prs']} PR/MR, ")
+             + f"posted by {stats['posters']} reviewer(s)"]
     if not t["threads"]:
         if stats.get("unread"):
             return "\n".join(lines)
         if stats.get("merged_only"):
             return "\n".join(lines + [
-                "No marked threads on merged PRs/MRs. Run without --merged to see the ones still in review."])
+                "No marked threads on PRs/MRs merged since that date. Run without --merged to see the ones still in review."])
         if "by_repo" in stats:
             return "\n".join(lines + [
                 "No marked threads found. Either nothing was posted with +threads by plugin 1.26.0 or later,",
@@ -275,12 +297,12 @@ def incomplete(unread):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--since", required=True, help="YYYY-MM-DD, UTC; threads created on or after it")
+    ap.add_argument("--since", required=True, help="YYYY-MM-DD, UTC; threads created on or after it (with --merged: PRs/MRs merged on or after it)")
     ap.add_argument("--forge", choices=["github", "gitlab"])
     where = ap.add_mutually_exclusive_group()
     where.add_argument("--repo", help="OWNER/NAME to count when `origin` is a fork of it")
     where.add_argument("--group", help="GitLab group: count every repository in it and its subgroups")
-    ap.add_argument("--merged", action="store_true", help="count only the threads on merged PRs/MRs")
+    ap.add_argument("--merged", action="store_true", help="count the PRs/MRs merged since the date, with all their threads")
     ap.add_argument("--debt", action="store_true", help="list the threads left open on merged PRs/MRs")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
@@ -296,7 +318,8 @@ def main():
         sys.exit("--group reads a GitLab group; on GitHub run it per repository with --repo")
     repo = a.group if group else a.repo or repo
     unread = []
-    threads = collect(forge, repo, since, unread=unread, **({"group": True} if group else {}))
+    threads = collect(forge, repo, since, unread=unread, **({"group": True} if group else {}),
+                      **({"merged": True} if a.merged else {}))
     if a.merged:
         threads = [t for t in threads if t["merged"]]
     stats = {"forge": forge, "host": host, "repo": repo, "since": a.since, "merged_only": a.merged, "unread": unread,

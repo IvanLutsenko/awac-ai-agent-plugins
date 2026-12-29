@@ -2,7 +2,7 @@
 
 Multi-agent code review with CodeRabbit CLI integration.
 
-**Version:** 1.28.1
+**Version:** 1.29.0
 
 ---
 
@@ -149,7 +149,7 @@ push landed before replying, and never resolves a thread on your own PR/MR.
 /review-stats --json                # the same numbers as JSON
 /review-stats --repo owner/name     # count the upstream when origin is a fork
 /review-stats --group my-group      # GitLab: the repositories of a group you can read, broken down by repository
-/review-stats --merged              # only merged PRs/MRs: the share of resolved threads is final there
+/review-stats --merged              # PRs/MRs merged since the date, all their threads: the resolved share is final there
 /review-stats --debt                # also list the threads left open on merged PRs/MRs
 ```
 
@@ -441,6 +441,14 @@ Every finding includes file path and line number:
 ---
 
 ## Changelog
+
+### 1.29.0
+
+- `/review-stats --merged` now takes `--since` as the earliest merge date and counts every marked thread on
+  those PRs/MRs, whatever the thread's own date: a thread written three weeks before the merge is no
+  longer lost, and PRs/MRs still in review are not read at all.
+- `/review-stats --json` carries `threads`: one record per counted thread (repository, agent, severity,
+  class, merge date, resolved, votes; no logins), so a scheduled job can keep them and count any period.
 
 ### 1.28.1
 

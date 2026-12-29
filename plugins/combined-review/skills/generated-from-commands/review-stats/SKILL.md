@@ -45,7 +45,7 @@ points at. In a clone of a fork that is the fork, not the upstream where the PRs
 `--group <group>` (GitLab only) counts the repositories of the group and its subgroups that the token
 can read, archived ones included, on the host of `origin`, and adds a breakdown by repository. Nobody
 keeps a list of repositories: one is in the report when a marked thread was found in it. The script
-makes two or more calls per MR the group changed since `--since`, hundreds of MRs a week in an active
+makes two or more calls per MR the group changed (with `--merged`: merged) since `--since`, hundreds of MRs a week in an active
 group, so it takes minutes to tens of minutes: always in the background, and better from a schedule
 than by hand. A repository the token cannot read is not listed by the forge at all: it is missing from
 the report without a notice, and INCOMPLETE names only the MRs that were listed and then failed. Say
@@ -60,8 +60,9 @@ list them.
 The numbers come three ways: by source agent, by severity and by class of defect. A thread posted without
 a class (plugin 1.26.0 writes one; a side note may have none) is counted as `unclassified`.
 
-`--merged` counts only the threads on merged PRs/MRs. Use it when the share of resolved threads is the
-point: on a PR/MR still in review that share is not final.
+`--merged` counts the PRs/MRs merged on or after `--since`, with every marked thread on them whatever its
+own date. Use it when the share of resolved threads is the point: on a PR/MR still in review that share
+is not final. `--json` also carries `threads`, one record per counted thread without logins.
 
 `--debt` adds the list of threads left unresolved on merged PRs/MRs, with links: the follow-ups nobody
 closed before the merge. It is a list to read in the terminal. Do not post on those PRs/MRs and do not

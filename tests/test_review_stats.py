@@ -515,7 +515,7 @@ class MainTest(unittest.TestCase):
     def test_merged_flag_counts_only_threads_on_merged_prs(self):
         args = ("x" + mark("codex", "finding"), "2026-03-02T10:00:00Z", "rev", True, [])
         both = [stats.thread(1, *args, True), stats.thread(2, *args, False)]
-        for flag, threads, word in ((["--merged"], 1, "1 on 1 merged PR/MR"), ([], 2, "2 on 2 PR/MR")):
+        for flag, threads, word in ((["--merged"], 1, "merged since 2026-03-01 UTC: 1 on 1 PR/MR"), ([], 2, "threads since 2026-03-01 UTC: 2 on 2 PR/MR")):
             out = io.StringIO()
             with patch.object(stats.sweep, "detect", return_value=("gitlab", "git.example", "g/p")), \
                     patch.object(stats, "collect", return_value=list(both)), \
@@ -529,12 +529,54 @@ class MainTest(unittest.TestCase):
                 stats.main()
             data = json.loads(js.getvalue())
             self.assertEqual((data["total"]["threads"], data["merged_only"]), (threads, bool(flag)))
+        with patch.object(stats.sweep, "detect", return_value=("gitlab", "git.example", "g/p")), \
+                patch.object(stats, "collect", return_value=[]) as collect, \
+                patch("sys.argv", ["x", "--since", "2026-03-01", "--merged"]), redirect_stdout(io.StringIO()), \
+                self.assertRaises(SystemExit):
+            stats.main()
+        self.assertIs(collect.call_args.kwargs.get("merged"), True)  # the flag reaches the listers, not only the filter
         out = io.StringIO()
         with patch.object(stats.sweep, "detect", return_value=("gitlab", "git.example", "g/p")), \
                 patch.object(stats, "collect", return_value=[both[1]]), \
                 patch("sys.argv", ["x", "--since", "2026-03-01", "--merged"]), redirect_stdout(out), self.assertRaises(SystemExit):
             stats.main()
         self.assertIn("Run without --merged", out.getvalue())  # not "nothing was posted"
+
+    def test_merged_mode_reads_only_prs_merged_since_the_date_and_keeps_their_older_threads(self):
+        old = "2026-01-10T10:00:00Z"  # written long before --since: counted, its MR merged after it
+        mrs = [{"iid": 1, "merged_at": "2026-03-05T10:00:00Z", "state": "merged", "web_url": "u/1"},
+               {"iid": 2, "merged_at": None, "state": "opened", "web_url": "u/2"},
+               {"iid": 3, "merged_at": "2026-02-20T10:00:00Z", "state": "merged", "web_url": "u/3"}]
+        asked = []
+
+        def glab_pages(path):
+            asked.append(path)
+            if "/discussions" in path:
+                return [{"notes": [{"id": 7, "body": "x" + mark("codex", "finding"), "created_at": old,
+                                    "author": {"username": "rev"}, "resolved": True}]}]
+            return [] if "award_emoji" in path else mrs
+        with patch.object(stats.sweep, "glab_pages", side_effect=glab_pages):
+            threads = stats.collect("gitlab", "g/p", SINCE, merged=True)
+            self.assertEqual([p for p in asked if p.endswith("/discussions")], ["projects/g%2Fp/merge_requests/1/discussions"])
+            self.assertEqual([(t["pr"], t["merged_at"], t["merged"]) for t in threads], [(1, "2026-03-05T10:00:00Z", True)])
+            self.assertEqual(stats.collect("gitlab", "g/p", SINCE), [])  # without the flag the old thread is out
+        # the same filter on the other two listers: only the PR/MR merged since the date is read, with no date floor
+        listed = [{"iid": 1, "id": 11, "number": 1, "project_id": 31, "references": {"full": "g/a!1"},
+                   "updated_at": "2026-03-06T10:00:00Z", "merged_at": "2026-03-05T10:00:00Z"},
+                  {"iid": 2, "id": 12, "number": 2, "project_id": 31, "references": {"full": "g/a!2"},
+                   "updated_at": "2026-03-06T10:00:00Z", "merged_at": None}]
+        for lister, per_pr, pages in ((stats.gitlab_group_threads, "gitlab_mr_threads", "glab_pages"),
+                                      (stats.github_threads, "github_pr_threads", "gh_pages")):
+            for flag, expected in ((True, [(1, stats.EVER)]), (False, [(1, SINCE), (2, SINCE)])):
+                with patch.object(stats.sweep, pages, return_value=listed), \
+                        patch.object(stats, per_pr, return_value=[]) as read:
+                    lister("g/a", SINCE, [], **({"merged": True} if flag else {}))
+                pr_at, since_at = (1, 2) if per_pr == "gitlab_mr_threads" else (2, 3)
+                self.assertEqual([(c.args[pr_at]["iid"], c.args[since_at]) for c in read.call_args_list], expected,
+                                 (lister.__name__, flag))
+        record = stats.aggregate(threads)["threads"][0]
+        self.assertEqual((record["url"], record["source"], record["resolved"]), ("u/1#note_7", "codex", True))
+        self.assertNotIn("poster", record)
 
     def test_json_flag_prints_json_naming_the_repository_and_plain_run_prints_text(self):
         text, detect, collect = self.run_main("--since", "2026-03-01", "--forge", "gitlab", "--json")
