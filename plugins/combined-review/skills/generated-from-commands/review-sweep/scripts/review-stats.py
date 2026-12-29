@@ -17,7 +17,10 @@ What a row counts, per thread and never per reaction:
   unrated  - no thumbs either way.
 
 Usage (from a clone of the repository; it counts the repository `origin` points at):
-    review-stats.py --since 2026-01-01 [--forge github|gitlab] [--repo OWNER/NAME | --group GROUP] [--debt] [--json]
+    review-stats.py --since 2026-01-01 [--forge github|gitlab] [--repo OWNER/NAME | --group GROUP] [--merged] [--debt] [--json]
+
+`--merged` counts only the threads on merged PRs/MRs: on one still in review the share of resolved
+threads says nothing yet.
 
 `--debt` lists the threads left unresolved on merged PRs/MRs, with links. It reads only.
 
@@ -220,11 +223,15 @@ SHARE_FROM = 5
 def render(stats, since):
     t = stats["total"]
     lines = [f"{stats['forge']} {stats['host']} {stats['repo']}",
-             f"combined-review threads since {since} UTC: {t['threads']} on {stats['prs']} PR/MR, "
+             f"combined-review threads since {since} UTC: {t['threads']} on {stats['prs']} "
+             f"{'merged ' if stats.get('merged_only') else ''}PR/MR, "
              f"posted by {stats['posters']} reviewer(s)"]
     if not t["threads"]:
         if stats.get("unread"):
             return "\n".join(lines)
+        if stats.get("merged_only"):
+            return "\n".join(lines + [
+                "No marked threads on merged PRs/MRs. Run without --merged to see the ones still in review."])
         if "by_repo" in stats:
             return "\n".join(lines + [
                 "No marked threads found. Either nothing was posted with +threads by plugin 1.26.0 or later,",
@@ -273,6 +280,7 @@ def main():
     where = ap.add_mutually_exclusive_group()
     where.add_argument("--repo", help="OWNER/NAME to count when `origin` is a fork of it")
     where.add_argument("--group", help="GitLab group: count every repository in it and its subgroups")
+    ap.add_argument("--merged", action="store_true", help="count only the threads on merged PRs/MRs")
     ap.add_argument("--debt", action="store_true", help="list the threads left open on merged PRs/MRs")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
@@ -289,7 +297,10 @@ def main():
     repo = a.group if group else a.repo or repo
     unread = []
     threads = collect(forge, repo, since, unread=unread, **({"group": True} if group else {}))
-    stats = {"forge": forge, "host": host, "repo": repo, "since": a.since, "unread": unread, "debt": a.debt, **aggregate(threads, repos=group)}
+    if a.merged:
+        threads = [t for t in threads if t["merged"]]
+    stats = {"forge": forge, "host": host, "repo": repo, "since": a.since, "merged_only": a.merged, "unread": unread,
+             "debt": a.debt, **aggregate(threads, repos=group)}
     print(json.dumps(stats, indent=2) if a.json else "\n".join(x for x in (render(stats, a.since), incomplete(unread)) if x))
     sys.exit(1 if unread else 0)
 

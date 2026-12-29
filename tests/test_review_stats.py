@@ -512,6 +512,30 @@ class MainTest(unittest.TestCase):
                 stats.main()
             self.assertTrue(out.getvalue().endswith(expected), out.getvalue()[-120:])
 
+    def test_merged_flag_counts_only_threads_on_merged_prs(self):
+        args = ("x" + mark("codex", "finding"), "2026-03-02T10:00:00Z", "rev", True, [])
+        both = [stats.thread(1, *args, True), stats.thread(2, *args, False)]
+        for flag, threads, word in ((["--merged"], 1, "1 on 1 merged PR/MR"), ([], 2, "2 on 2 PR/MR")):
+            out = io.StringIO()
+            with patch.object(stats.sweep, "detect", return_value=("gitlab", "git.example", "g/p")), \
+                    patch.object(stats, "collect", return_value=list(both)), \
+                    patch("sys.argv", ["x", "--since", "2026-03-01", *flag]), redirect_stdout(out), self.assertRaises(SystemExit):
+                stats.main()
+            self.assertIn(word, out.getvalue())
+            with patch.object(stats.sweep, "detect", return_value=("gitlab", "git.example", "g/p")), \
+                    patch.object(stats, "collect", return_value=list(both)), \
+                    patch("sys.argv", ["x", "--since", "2026-03-01", "--json", *flag]), redirect_stdout(io.StringIO()) as js, \
+                    self.assertRaises(SystemExit):
+                stats.main()
+            data = json.loads(js.getvalue())
+            self.assertEqual((data["total"]["threads"], data["merged_only"]), (threads, bool(flag)))
+        out = io.StringIO()
+        with patch.object(stats.sweep, "detect", return_value=("gitlab", "git.example", "g/p")), \
+                patch.object(stats, "collect", return_value=[both[1]]), \
+                patch("sys.argv", ["x", "--since", "2026-03-01", "--merged"]), redirect_stdout(out), self.assertRaises(SystemExit):
+            stats.main()
+        self.assertIn("Run without --merged", out.getvalue())  # not "nothing was posted"
+
     def test_json_flag_prints_json_naming_the_repository_and_plain_run_prints_text(self):
         text, detect, collect = self.run_main("--since", "2026-03-01", "--forge", "gitlab", "--json")
         self.assertEqual(json.loads(text)["repo"], "g/p")

@@ -1,6 +1,6 @@
 ---
 description: "Count the review threads this plugin posted in the repository and how they were received: resolved, useful, rejected, ignored, by source agent and severity."
-argument-hint: "[--since YYYY-MM-DD] [--forge github|gitlab] [--repo OWNER/NAME | --group GROUP] [--debt] [--json]"
+argument-hint: "[--since YYYY-MM-DD] [--forge github|gitlab] [--repo OWNER/NAME | --group GROUP] [--merged] [--debt] [--json]"
 allowed-tools: Bash(python3:*), Bash(gh:*), Bash(glab:*), Bash(git:*), Bash(date:*)
 ---
 
@@ -24,7 +24,7 @@ Run from a clone of the repository. No `--since` in the arguments → the first 
 month (`date` gives it; say which date you took).
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/review-stats.py" --since "<YYYY-MM-DD>"   # plus --forge / --repo / --group / --debt / --json when given
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/review-stats.py" --since "<YYYY-MM-DD>"   # plus --forge / --repo / --group / --merged / --debt / --json when given
 ```
 Start it in the background and wait for it; a ten-minute timeout is enough only for a small repository.
 The calls go in turn: on GitHub one per PR, on GitLab two or more per MR plus one or two per counted
@@ -53,6 +53,9 @@ list them.
 
 The numbers come three ways: by source agent, by severity and by class of defect. A thread posted without
 a class (plugin 1.26.0 writes one; a side note may have none) is counted as `unclassified`.
+
+`--merged` counts only the threads on merged PRs/MRs. Use it when the share of resolved threads is the
+point: on a PR/MR still in review that share is not final.
 
 `--debt` adds the list of threads left unresolved on merged PRs/MRs, with links: the follow-ups nobody
 closed before the merge. It is a list to read in the terminal. Do not post on those PRs/MRs and do not
