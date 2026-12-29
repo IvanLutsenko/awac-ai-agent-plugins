@@ -41,7 +41,7 @@ Reads diff_refs from the MR itself, so the caller only supplies findings.
 
 Before posting, reads the MR's existing discussions and skips findings whose
 `new_path` + `new_line` (for a removed line, `old_path` + `old_line`) already carry
-a thread — anyone's: `[DUP]`. Whose it is does not change what to do (never pile a
+a thread anchored to the current head — anyone's: `[DUP]`. Whose it is does not change what to do (never pile a
 second thread onto a discussed line), so the author is not read at all. A skip is not
 a failure — exit code is non-zero only if a thread that was actually attempted failed
 to anchor.
@@ -232,13 +232,16 @@ def resolve_anchors(threads):
     return anchors
 
 
-def match_thread(discussions, path, line, side="new"):
+def match_thread(discussions, path, line, side="new", head=None):
     """Is this finding's line already covered by an existing thread?
 
     Match is on the first note's `position.new_path` + `new_line`; a thread with
     `position: null` is a plain MR comment, not anchored to a line, and never matches.
     A removed line (`side="old"`) matches on `old_path` + `old_line` with no
     `new_line`: a position with both numbers is an unchanged line, a different place.
+    With `head`, only threads anchored to that revision count. GitLab moves a thread to the
+    new head while its line is unchanged and leaves it on the old revision once the line
+    changes, so the same number on an older revision is other text, not this line.
 
     Returns (outcome, discussion_id):
       ("post", None)   - nothing there, post it
@@ -249,6 +252,8 @@ def match_thread(discussions, path, line, side="new"):
         if not notes:
             continue
         pos = notes[0].get("position") or {}
+        if head and pos.get("head_sha") != head:
+            continue
         if side == "old":
             if (
                 pos.get("old_path") != path
@@ -341,7 +346,7 @@ def main():
         side, at_path, line = anchor
         path = t["path"]
         short = f"{path.split('/')[-1]}:{line}" + (" (removed)" if side == "old" else "")
-        outcome, did = ("dup", posted[anchor]) if anchor in posted else match_thread(discussions, at_path, line, side)
+        outcome, did = ("dup", posted[anchor]) if anchor in posted else match_thread(discussions, at_path, line, side, refs["head_sha"])
         if outcome == "dup":
             skipped += 1
             print(f"[DUP] {short} -> thread {did} already on that line, not posted")

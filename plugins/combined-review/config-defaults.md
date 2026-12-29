@@ -2,7 +2,7 @@
 # Combined Review — default config
 # Run /review-config to write this interactively, or copy it yourself:
 #   ~/.claude/combined-review.md            — user-level, applies in every repo
-#   .claude/combined-review.local.md        — project-level, overrides the user file key by key (not tracker keys)
+#   .claude/combined-review.local.md        — project-level, overrides the user file key by key (not tracker keys, feedback, status)
 language: system
 model: sonnet
 coderabbit: auto
@@ -11,6 +11,7 @@ vendor_model:
 vendor_effort:
 voice:
 feedback: off
+status: off
 localization: on
 accessibility: off
 rules:
@@ -32,7 +33,7 @@ comments: false
 
 Neither config file lives inside the plugin, so updating or reinstalling the plugin never touches
 your settings. `/review` resolves every key separately: project file → user file → the defaults
-above — except the Ticket alignment keys below, which come from the user file only. A missing file is not an error; a missing key falls through.
+above — except `feedback`, `status` and the Ticket alignment keys below, which come from the user file only. A missing file is not an error; a missing key falls through.
 
 `/review-config` writes the user-level file, `/review-config --project` the project-level one, and
 `/review-config --show` prints the resolved values with the source of each.
@@ -73,6 +74,23 @@ asking the reader to rate the finding with 👍 or 👎. The threads go out unde
 is yours: the key is read from the user-level file only, never from a project file, which can
 come from the branch under review. `/review-stats` counts reactions and resolved threads with either value: the hidden
 marker it finds threads by is always written.
+
+**`status`** — `off` (default) or `on`. With `on`, `/review` and `/rereview` on a PR/MR finish by setting
+your review status from what is on the forge: one or more open threads of yours → request changes;
+none, no finding left in the report, and a complete review → approve, pinned to the commit that was
+reviewed. Anything in between — findings that were not posted, an agent that failed, a thread of yours
+that someone else resolved, in `/rereview` threads fixed but not yet resolved — sets nothing and says
+why. A script takes the decision (`scripts/set-review-status.py`), from the forge's own record. It
+never runs on your own PR/MR, on one you do not review, or inside `/review-sweep`; `-status` skips it
+for one run. Request changes blocks the merge where the forge is set up that way. An approve says
+that nothing of yours is open and that what this run read is clean, no more. Its limits: it does not know whether an
+earlier review of the same head was complete; a request changes you set by hand is lifted once you
+have threads and all of them are resolved by you, so leave a thread open for a block you mean to
+keep; an approval of yours standing on the current head is taken back only for a thread newer than it; drafts
+get no status; on GitHub the head pin is a check before the write, not a server guard, and a PR you
+left threads on counts as one you review. The script itself refuses to write unless this key is `on`
+in the user-level file. The key is read
+from the user-level file only, never from a project file, which can come from the branch under review.
 
 **`localization`** — `on` (default) or `off`. With `on`, `code-reviewer` also checks the user-visible text
 the diff changes: a string added for one locale and missing for another, a hardcoded string where the

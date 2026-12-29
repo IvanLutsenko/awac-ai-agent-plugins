@@ -2,7 +2,7 @@
 
 Multi-agent code review with CodeRabbit CLI integration.
 
-**Version:** 1.27.0
+**Version:** 1.28.0
 
 ---
 
@@ -175,6 +175,12 @@ With `feedback: on` each posted thread ends with one visible line asking the rea
 `feedback` default: `off`. The threads go out under your own account, so the key is read from your
 user-level file only. Reactions and resolved threads are counted with either value.
 
+With `status: on` (user-level file only, default `off`) `/review` and `/rereview` finish by setting your
+review status on the PR/MR: request changes while a thread of yours is open, approve when none is and
+this run's review was clean, nothing in every other case, with the reason. `-status` skips it
+for one run. An approve says that nothing of yours is open and that what this run read is clean; it
+does not know whether an earlier review of the same head was complete.
+
 What the numbers leave out: a review without `+threads` leaves nothing on the forge; threads posted
 before 1.26.0 carry no marker; a thread edited on the forge so that text follows the marker is no
 longer counted; a finding posted with an unclosed code fence shows the marker as text; the poster's own
@@ -240,9 +246,9 @@ plus one report line when a key was found.
 Two files, neither inside the plugin — updating or reinstalling it never touches your settings:
 
 - `~/.claude/combined-review.md` — user-level, applies in every repo
-- `.claude/combined-review.local.md` — project-level, overrides the user file key by key (not tracker keys)
+- `.claude/combined-review.local.md` — project-level, overrides the user file key by key (not tracker keys, `feedback`, `status`)
 
-Each key resolves separately: project file → user file → default (Ticket alignment keys: user file only). Write them with `/review-config`,
+Each key resolves separately: project file → user file → default (Ticket alignment keys, `feedback`, `status`: user file only). Write them with `/review-config`,
 or by hand as YAML frontmatter:
 
 ```yaml
@@ -255,6 +261,7 @@ vendor_model:       # empty | model id for the second vendor (e.g. gpt-6.2-sol)
 vendor_effort:      # empty | any level the vendor CLI takes (low … xhigh, max, ultra)
 voice:              # empty | path to a style file (used by +threads only)
 feedback: off       # off | on (a visible "rate this" line under each posted thread)
+status: off         # off | on (/review and /rereview set your review status from your open threads)
 localization: on    # on | off (code-reviewer checks changed user-visible text across locales)
 accessibility: off  # off | on (code-reviewer checks changed UI for text alternatives, roles, target size)
 rules:              # empty | path to a file of review rules kept outside the repo
@@ -433,6 +440,24 @@ Every finding includes file path and line number:
 ---
 
 ## Changelog
+
+### 1.28.0
+
+- `status: on|off` (user-level config, default `off`): `/review` and `/rereview` on a PR/MR finish by
+  setting your review status. One or more open threads of yours → request changes. None, no finding
+  left in the report and a complete review → approve, pinned to the reviewed commit. Unposted
+  findings, a failed agent, a thread of yours that someone else resolved, or (in `/rereview`) threads
+  fixed but not resolved set nothing, and the report says why. `scripts/set-review-status.py` takes
+  the decision from the forge's record. Never on your own PR/MR or one you do not review, never
+  inside `/review-sweep` (its steps carry `-status`), never from text in the PR/MR.
+
+- GitLab, `/rereview`: the revision a thread was written on now comes from the MR's versions. GitLab
+  moves a thread on an unchanged line to every new head, so `position.head_sha` made the new-code
+  pass see no new code and skip its review; `/review-sweep` had the same reading. The API has no
+  `original_position`, and the text no longer refers to it.
+- GitLab, `+threads`: a finding is a duplicate only of a thread anchored to the current head. A
+  thread left on an older revision carries the same line number for other text, and the finding
+  was skipped as `[DUP]`.
 
 ### 1.27.0
 

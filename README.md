@@ -142,7 +142,10 @@ Multi-agent code review with CodeRabbit CLI integration. 5 specialized agents �
 /review-stats --since 2026-01-01           # Posted threads: how many, resolved, 👍 / 👎, by source agent
 ```
 
-**Status:** ✅ Production Ready | **Version:** 1.27.0
+**Status:** ✅ Production Ready | **Version:** 1.28.0
+
+**What's New in 1.28:**
+- `status: on` (user config, off by default): `/review` and `/rereview` set your review status — request changes while a thread of yours is open, approve when none is and the review is clean and complete.
 
 **What's New in 1.27:**
 - `/review-stats --group <group>` (GitLab): the repositories of a group the token can read in one run, with a breakdown by repository; no list of repositories to maintain.

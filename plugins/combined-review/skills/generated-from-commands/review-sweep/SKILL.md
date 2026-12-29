@@ -17,7 +17,10 @@ defined here: a fresh review is `/review`, a thread recheck is `/rereview`, a re
 since is `/review --since`. This command decides which PR/MR needs which, runs them, and reports what
 waits on whom.
 
-Read-only by default: nothing is posted, resolved or approved. `+post` allows Step 4, and even then
+Read-only by default: nothing is posted, resolved or approved. `status: on` does not apply here: the
+plan gives every step the `-status` flag, so the `/review` and `/rereview` runs a sweep starts set no
+status of their own — run the steps exactly as the plan lists them. A status changes only through
+Step 4. `+post` allows Step 4, and even then
 only what the user confirms in this session.
 
 ## Context
@@ -190,8 +193,8 @@ rm "$BODY"
 
   Run the line of your forge only, and the second block as one shell call, flush left as written:
   an indented `REPLY` does not end the heredoc.
-- **Resolves and approvals** — `/rereview <N> -new +resolve` when only resolves were confirmed (the
-  sweep has just reviewed the new code), and `/rereview <N> +resolve +approve` when the user confirmed the
+- **Resolves and approvals** — `/rereview <N> -new +resolve -status` when only resolves were confirmed (the
+  sweep has just reviewed the new code), and `/rereview <N> +resolve +approve -status` when the user confirmed the
   approval. `+approve` runs `/rereview`'s new-code pass once more (approval needs it, `-new` blocks it),
   so an approval costs one more review. `/rereview` pins the approval to the head it verified; a refused approval because the
   branch moved means: do not approve. A thread to close that `/rereview` does not count as fixed (the

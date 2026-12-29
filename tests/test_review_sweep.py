@@ -148,6 +148,20 @@ class GitlabTest(unittest.TestCase):
         self.assertEqual(got["reviewed_sha"], "h1")
         self.assertEqual(M.classify(got)[2], ["review --since h1"])
 
+    def test_thread_head_is_the_version_of_its_time_not_where_gitlab_moved_it(self):
+        versions = [{"head_commit_sha": "h2", "created_at": "2026-01-03"},
+                    {"head_commit_sha": "h1", "created_at": "2026-01-01"}]
+        mine = self.note("me", resolvable=True, resolved=False, position={"head_sha": "h2"})  # written 01-02
+        got = M.gitlab_mr("me", {**self.MR, "changes_count": "4"}, [], "unreviewed", [{"notes": [mine]}], versions, [])
+        self.assertEqual(got["reviewed_sha"], "h1")
+        # submitted after the push to h2 but written on h1, where its changed line kept it
+        late = self.note("me", at="2026-01-04", resolvable=True, resolved=False, position={"head_sha": "h1"})
+        got = M.gitlab_mr("me", {**self.MR, "changes_count": "4"}, [], "unreviewed", [{"notes": [late]}], versions, [])
+        self.assertEqual(got["reviewed_sha"], "h1")
+        # no version that old: the position is all there is
+        got = M.gitlab_mr("me", {**self.MR, "changes_count": "4"}, [], "unreviewed", [{"notes": [mine]}], versions[:1], [])
+        self.assertEqual(got["reviewed_sha"], "h2")
+
     def test_requested_changes_waits_and_counts_replies(self):
         mine = self.note("me", resolvable=True, resolved=False, position={"head_sha": "h2"})
         discussions = [{"notes": [mine, self.note("author")]}]

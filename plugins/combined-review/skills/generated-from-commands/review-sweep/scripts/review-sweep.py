@@ -214,8 +214,20 @@ def gitlab_mr(me, mr, approved_by, state, discussions, versions, commits):
     mine = [d for d in discussions if d["notes"][0].get("resolvable") and who(d["notes"][0]) == me]
     opened = [d for d in mine if not d["notes"][0].get("resolved")]
     human = lambda d: [n for n in d["notes"] if not n["system"]]
-    seen = [(d["notes"][0]["created_at"], d["notes"][0]["position"]["head_sha"])
-            for d in mine if (d["notes"][0].get("position") or {}).get("head_sha")]
+    # The head a thread was written on is the newest version that existed then. Not position.head_sha:
+    # GitLab moves a thread on an unchanged line to every new head, which would mark each push as
+    # reviewed. Without a version that old, the position is all there is.
+    heads = [v["head_commit_sha"] for v in versions]  # newest first
+
+    def at(n):
+        pos = (n.get("position") or {}).get("head_sha")
+        i = next((k for k, v in enumerate(versions) if ts(v["created_at"]) <= ts(n["created_at"])), None)
+        if i is None:
+            return pos
+        # a comment submitted after a push is dated after it, yet sits on the older head it was written
+        # on: of the two, the older version is the one that was read
+        return heads[max(i, heads.index(pos))] if pos in heads else heads[i]
+    seen = [(d["notes"][0]["created_at"], at(d["notes"][0])) for d in mine if at(d["notes"][0])]
     for d in discussions:  # the head an approval was given on: the newest version that existed then
         n = d["notes"][0]
         if n["system"] and who(n) == me and n["body"] == "approved this merge request":
@@ -270,7 +282,9 @@ def plan(args):
         items.append({"number": meta["number"], "ref": ref, "title": meta["title"], "author": meta["author"]["login"],
                       "url": meta["url"], "updated": meta["updatedAt"][:10], "head": pr["head"],
                       "bucket": bucket, "detail": detail,
-                      "steps": [" ".join([f"/combined-review:{s.split()[0]}", ref, *s.split()[1:]]) for s in steps]})
+                      # -status: a sweep reads; with `status: on` a plain step would approve or block on its own
+                      "steps": [" ".join([f"/combined-review:{s.split()[0]}", ref, *s.split()[1:], "-status"])
+                                for s in steps]})
     out = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix="review-sweep-")) / "plan.json"
     out.write_text(json.dumps({"forge": forge, "host": host, "repo": repo, "items": items}, ensure_ascii=False, indent=1),
                    encoding="utf-8")

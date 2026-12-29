@@ -31,12 +31,13 @@ THREADS = [{"path": "foo.py", "line": 3, "body": "nit"}]
 
 def make_discussion(disc_id, path, line, author, body="see MR", position=True):
     note = {"author": {"username": author}, "body": body}
-    note["position"] = {"new_path": path, "new_line": line} if position else None
+    # head_sha: where GitLab keeps a thread whose line did not change - the current head
+    note["position"] = {"new_path": path, "new_line": line, "head_sha": ANALYZED_SHA} if position else None
     return {"id": disc_id, "notes": [note]}
 
 
 def make_old_discussion(disc_id, old_path, old_line, new_line=None):
-    position = {"old_path": old_path, "old_line": old_line, "new_line": new_line}
+    position = {"old_path": old_path, "old_line": old_line, "new_line": new_line, "head_sha": ANALYZED_SHA}
     return {"id": disc_id, "notes": [{"author": {"username": "someone"}, "position": position}]}
 
 
@@ -199,6 +200,19 @@ class PostGitlabMrThreadsTest(unittest.TestCase):
                 patch("sys.argv", argv), redirect_stdout(out), self.assertRaises(SystemExit):
             module.main()
         self.assertTrue(out.getvalue().splitlines()[-1].startswith("--- "))
+
+    def test_thread_left_on_an_older_revision_does_not_hide_the_finding(self):
+        module = load_module()
+        existing = [make_discussion("d1", "foo.py", 3, "me")]
+        existing[0]["notes"][0]["position"]["head_sha"] = "an-older-head"
+        with patch.object(module, "glab_api", side_effect=make_glab_api(ANALYZED_SHA, existing)) as mock_api:
+            with patch("sys.argv", ["post-gitlab-mr-threads.py", "--repo", "group/project", "--mr", "1",
+                                    "--threads", str(self.threads_file), "--expected-head", ANALYZED_SHA]):
+                try:
+                    module.main()
+                except SystemExit:
+                    pass
+        self.assertTrue([c for c in mock_api.call_args_list if c.kwargs.get("method") == "POST"])
 
     def test_own_thread_on_the_same_line_is_not_posted_again(self):
         module = load_module()
@@ -515,6 +529,13 @@ class MatchThreadTest(unittest.TestCase):
 
     def test_no_threads_at_all(self):
         self.assertEqual(self.match([]), ("post", None))
+
+    def test_thread_left_on_an_older_revision_is_not_this_line(self):
+        d = {"id": "d1", "notes": [{"position": {"new_path": "foo.py", "new_line": 3, "head_sha": "old"}}]}
+        match = load_module().match_thread
+        self.assertEqual(match([d], "foo.py", 3, "new", "now"), ("post", None))
+        d["notes"][0]["position"]["head_sha"] = "now"
+        self.assertEqual(match([d], "foo.py", 3, "new", "now"), ("dup", "d1"))
 
     def test_own_thread_on_the_line(self):
         d = make_discussion("d1", "foo.py", 3, "me")

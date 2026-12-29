@@ -15,7 +15,7 @@ Two files, neither inside the plugin — a plugin update or reinstall never touc
   key by key. Add it to `.gitignore` unless the team wants a shared setting.
 
 Resolution order for each key: project file → user file → built-in default. Missing file is not an
-error; missing key falls through to the next level. Tracker keys (`## tracker` below) are the exception:
+error; missing key falls through to the next level. Tracker keys (`## tracker` below), `feedback` and `status` are the exception:
 user file → default only; a project value is ignored.
 
 ## Arguments
@@ -38,7 +38,7 @@ which codex claude
 ```
 
 With `--show`: print each key, its effective value, and where it came from (project / user / default);
-for a tracker key and for `feedback` it is user or default, and a project value is listed as "ignored".
+for a tracker key, `feedback` and `status` it is user or default, and a project value is listed as "ignored".
 Stop here.
 
 ## Step 2 — Ask (one question per key, current value as the default)
@@ -79,13 +79,18 @@ Stop here.
    (`git ls-files --error-unmatch .claude/combined-review.local.md` fails): `/review` ignores `rules`
    from a tracked project file. If it is tracked, say so and offer the user-level file instead. The
    repo's own `CLAUDE.md`/`AGENTS.md` win where the two disagree.
+10. **Review status** — `off` (default) or `on`. With `on`, `/review` and `/rereview` finish by setting
+   your status on the PR/MR: request changes while a thread of yours is open, approve when none is and
+   the review is clean and complete. Say before the user picks `on` that it writes to other people's
+   PRs/MRs without asking each time and that request changes can block the merge. Read from the
+   user-level file only: with `--project`, do not ask this one and do not write the key.
 
 The agents themselves have no setting: all five run on every review. If the user asks to switch one
 off, say that the roster is fixed on purpose — which agent pays off changes per diff — and that
 `model` is the lever for cost. Agent 8 (ticket alignment) is not part of that roster: it runs when a
 ticket was fetched and is set up by `/review-config tracker`.
 
-Accept the defaults without ceremony if the user says so — the answer to all nine can be «defaults».
+Accept the defaults without ceremony if the user says so — the answer to all ten can be «defaults».
 
 ## Step 3 — Write
 
@@ -104,6 +109,7 @@ vendor_model: gpt-6.2-sol
 vendor_effort: medium
 voice: ~/.claude/skills/my-voice/SKILL.md
 feedback: on
+status: off
 localization: on
 accessibility: on
 rules: ~/.config/review-rules/my-team.md
@@ -114,7 +120,7 @@ rules: ~/.config/review-rules/my-team.md
 
 Written by /review-config. Keys: language (system|en|ru|uk), model (sonnet|opus|haiku|inherit),
 coderabbit (auto|off), second_vendor (off|auto), vendor_model (empty|model id), vendor_effort
-(empty|reasoning level), voice (empty|path to a style file), feedback (off|on), localization (on|off),
+(empty|reasoning level), voice (empty|path to a style file), feedback (off|on), status (off|on), localization (on|off),
 accessibility (off|on), rules (empty|path to a rules file);
 ticket-alignment keys are managed by `/review-config tracker`. Project-level overrides live in
 `.claude/combined-review.local.md`.
