@@ -189,6 +189,9 @@ test('warnings mark force, deletion and protected branches', async () => {
     ['cd /other && git -C sub push', 'feature/x', [MOVED]],
     ['cd /other && git -C /a push', 'feature/x', []],
     ['git push && cd /a', 'feature/x', []],
+    ['if [ -d /a ]; then cd /a; git push; fi', 'feature/x', [MOVED]],
+    // The flags of a later command are not the push's.
+    ["git commit -F - <<'EOF'\nrun git push like \"this\nEOF\ngit push origin a\ngit branch -d old \"x\"", 'feature/x', []],
     ['git commit -m "ci cd fix" && git push', 'feature/x', []],
     ['bash -c "git -C \\$(pwd) push origin main"', 'feature/x', [PROTECTED]],
     // A quote left open in a message or a comment ends with its line.

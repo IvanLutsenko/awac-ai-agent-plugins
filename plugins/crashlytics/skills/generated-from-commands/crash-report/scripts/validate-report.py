@@ -480,19 +480,17 @@ def _names_someone(line):
 
 
 def chk_assignee(sections):
-    s = _NEXT_FIELD_RE.split(find_section(sections, 'assignee') or '')[0]
-    s = re.sub(r'\([^()\n]*\)(?=[ \t*_]*:)', '', s)  # a remark in a label: "Primary (git blame): TBD"
-    full, s = s, _EMPTY_SIDE_FIELD_RE.sub('', s)
+    full = _NEXT_FIELD_RE.split(find_section(sections, 'assignee') or '')[0]
+    s = re.sub(r'\([^()\n]*\)(?=[ \t*_]*:)', '', full)  # a remark in a label: "Primary (git blame): TBD"
+    s = _EMPTY_SIDE_FIELD_RE.sub('', s)
     # The person stands on the first line or after a label like `Name:`; "unknown" elsewhere is about
     # something else. Before the git blame test: "TBD (git blame was not run)" names no one. A TBD
     # with a reason may be right, which is for the command to judge.
-    lines = [line for line in s.split('\n') if re.search(r'\w|\?', line)]
+    lines = [line for line in s.split('\n') if re.search(r'\w|\?', _PERSON_LABEL_RE.sub('', line))]
     lines = lines[:1] + [line for line in lines[1:] if _PERSON_LABEL_RE.match(line)]
     if any(map(_NOBODY_RE.search, lines)) and not any(map(_names_someone, lines)):
         return 'NEEDS_REVIEW' if word_count(s[_NOBODY_RE.search(s).start():]) >= 10 else 'MISSING'
-    if re.search(r'git\s*blame|git\s*log', s, re.IGNORECASE):
-        return 'OK'
-    if lines and word_count(full) >= 3:
+    if lines and (re.search(r'git\s*blame|git\s*log', full, re.IGNORECASE) or word_count(full) >= 3):
         return 'OK'
     return 'MISSING'
 

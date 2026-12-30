@@ -96,6 +96,9 @@ CASES = [
         'jsmith', '**jsmith**', '`jsmith`', 'jsmith <j@example.com>', '[John Smith](mailto:j@example.com)', '**John Smith**')),
     *((f'Assignee: {body}', assignee(body), [], 'true', '14/14', [], []) for body in (
         'John Smith. Ticket: TBD', 'Jane Doe. Login unknown.', 'John Smith / backup TBD', '**John Smith**. Slack: N/A', 'jsmith. Ticket: TBD')),
+    ('Assignee: a remark in the label, a login', change(r'(?ms)^### Assignee\n.*?(?=^### )', '**Assignee** (git blame):\njsmith\n\n'), [], 'true', '14/14', [], []),
+    ('Assignee: the value in the remark', change(r'(?ms)^### Assignee\n.*?(?=^### )', '**Assignee** (John Smith, git blame line 45)\n\n'), [], 'true', '14/14', [], []),
+    ('Assignee: a label with a remark and no name', assignee('Primary (git blame):'), [], 'false', '13/14', ['Assignee'], []),
     ('Assignee: a login, no co-authors', assignee('**jsmith** (git blame: A.kt:45)\n- Co-authors: N/A'), [], 'true', '14/14', [], []),
     ('Assignee: "not available" is about the token', assignee('jsmith, last change of the line where the token is not available (git blame: A.kt:45)'), [], 'true', '14/14', [], []),
     ('Assignee: a login, no previous owner', assignee('jsmith\n- Source: blame of line 21\n- Previous owner: unknown'), [], 'true', '14/14', [], []),

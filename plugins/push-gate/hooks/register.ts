@@ -83,7 +83,7 @@ export function warnings(command: string, branch?: string): string[] {
   // a word in a commit message), so the dialog keeps the session's repository and says so.
   const first = pushes(c)[0]
   const before = (first?.input ?? c).slice(0, first?.index)
-  if (/(?:^|[;&|({\n]|\s-\w*c\s+["'])\s*(?:cd|pushd)(?:\s|$)|\bGIT_DIR=/.test(before) && !repoDir(command)?.startsWith('/')) {
+  if (/(?:^|[;&|({\n]|\s-\w*c\s+["']|\b(?:then|else|do)\s)\s*(?:cd|pushd)(?:\s|$)|\bGIT_DIR=/.test(before) && !repoDir(command)?.startsWith('/')) {
     marks.push('перед push есть cd, репо и ветка могут быть другими')
   }
   return marks
