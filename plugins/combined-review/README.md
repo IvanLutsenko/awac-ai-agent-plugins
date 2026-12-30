@@ -467,7 +467,8 @@ Something missing or wrong in a release? Open an [issue](https://github.com/Ivan
   better is on record, the report says so, and a review that starts from one is recorded as partial. `/review-sweep` follows the same rule.
 - A push that only replaces a binary file, changes a file mode or puts a file back as in the target branch is
   not "no new code". Binary files, mode changes, symlinks and submodules are named on an `Unread:` line in
-  both commands, and the review is `incomplete` until you approve by hand.
+  both commands, and the review is `incomplete` until you approve by hand. On GitHub an `incomplete` review
+  no longer holds back request changes for your open threads: request changes is not a baseline any more.
 - Findings in files with a space, brackets or non-Latin letters in the path, with `./` or an absolute path,
   are no longer dropped: `filter-findings.py` looks for the paths of the change itself.
 - The position maps moved from the command text into `scripts/diff-map.py`, with one set of `git diff` flags:

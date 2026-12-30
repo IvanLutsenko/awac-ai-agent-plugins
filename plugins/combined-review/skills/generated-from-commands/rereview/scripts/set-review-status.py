@@ -62,9 +62,6 @@ def decide(f):
             return None, f"you approved this head with {len(blocking)} thread(s) of yours open - the approval is left alone"
         if f["state"] == "requested_changes":
             return None, f"request changes is already set ({len(blocking)} open thread(s) of yours)"
-        if f["forge"] == "github" and f["review"] == "incomplete":
-            # a GitHub review is recorded against the head: it would mark code nobody read as reviewed
-            return None, f"{len(blocking)} open thread(s) of yours, but the review is incomplete - no review submitted"
         return "request_changes", f"{len(blocking)} open thread(s) of yours"
     if f["open_ids"]:
         return None, f"{len(f['open_ids'])} open thread(s) of yours wait to be resolved or withdrawn - nothing to ask of the author"

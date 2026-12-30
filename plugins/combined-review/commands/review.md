@@ -801,7 +801,8 @@ vendor and any optional agents. Nobody's findings skip this step, and nobody's f
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/diff-map.py" positions --spec "<diff-spec>" --out "$CRDIR"
    ```
    It writes `$CRDIR/positions.txt`, one `path:line` per added line. Do not rebuild the map by hand, least of
-   all in `awk`: `$0` and `$3` in a command text are replaced by the command's arguments before it reaches you.
+   all in `awk`: a dollar sign with a digit in a command text is replaced by the command's argument before it
+   reaches you.
    `<diff-spec>` is the one Step 2 fixed **for this mode** — `origin/<base>...pr/<n>`, `origin/<t>...mr/<iid>`, `origin/<t>...origin/<s>`, `<base>...HEAD`, or bare `HEAD` in `current` mode. Substitute it; don't carry one mode's range into another, where it names a ref that doesn't exist. In `current` mode add `--untracked`, or every finding in a brand-new file falls outside the map.
    A finding whose `file:line` is not in the map is out of scope — drop it, however many agents reported it — unless it is about code the change removed, which the map cannot hold (see "Findings on deleted lines" below). Reading-for-context is fine; reporting-on-unchanged-code is not.
 

@@ -72,8 +72,10 @@ class DecideTest(unittest.TestCase):
         self.assertIsNone(self.action(state="requested_changes", threads=0))
         self.assertEqual(self.action(state="requested_changes", threads=2), "approve")
 
-    def test_github_incomplete_review_submits_nothing(self):
-        self.assertIsNone(self.action(forge="github", open_ids=["a"], threads=1, review="incomplete"))
+    def test_github_incomplete_review_still_asks_for_changes_and_never_approves(self):
+        # one new picture makes a review incomplete; the open threads are real all the same
+        self.assertEqual(self.action(forge="github", open_ids=["a"], threads=1, review="incomplete"), "request_changes")
+        self.assertIsNone(self.action(forge="github", review="incomplete"))
 
 
 class GitlabTest(unittest.TestCase):
