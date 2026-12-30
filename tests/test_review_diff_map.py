@@ -233,5 +233,83 @@ class SinceTest(RepoTest):
         self.assertTrue(last.startswith("verdict: failed"), last)
 
 
+class TargetMergeTest(RepoTest):
+    """What a merge of the target brought is not the author's; what the author did around it is."""
+
+    def merge(self, *flags):
+        self.git("merge", "-q", "--no-edit", *flags, "main")
+
+    def test_a_merge_resolved_against_the_target_is_new(self):
+        self.on_main({"a.kt": "one\nTWO\nthree\n"})
+        self.merge("-s", "ours")  # the branch's tree is kept: no line of it changed, the target's fix is gone
+        self.assertEqual(self.since(), "verdict: new")
+        self.assertEqual([r for r in self.read("removed.new") if "undone" in r],
+                         ["a.kt\t(the target's change undone by a merge) +two", "a.kt\t(the target's change undone by a merge) -TWO"])
+
+    def test_a_rename_since_the_baseline_is_not_an_undone_target_change(self):
+        self.save({"a.kt": "one\nthree\nmine\n"})  # the branch already dropped a line of the file
+        self.git("tag", "-f", "base")
+        self.git("mv", "a.kt", "b.kt")
+        self.git("commit", "-q", "-m", "rename")
+        self.assertEqual(self.since(), "verdict: new")
+        self.assertEqual([r for r in self.read("removed.new") if "undone" in r], [])
+
+    def test_a_clean_merge_of_the_target_undoes_nothing(self):
+        self.on_main({"a.kt": "one\nTWO\nthree\n"})
+        self.merge()
+        self.assertEqual(self.since(), "verdict: nothing-new")
+
+    def test_a_mode_the_author_put_back_is_new_though_the_target_edited_the_file(self):
+        self.make_executable("run.sh")
+        self.git("tag", "-f", "base")
+        (self.repo / "run.sh").chmod(0o644)  # on disk too, or the next `git add -A` records it as executable again
+        self.git("update-index", "--chmod=-x", "run.sh")
+        self.git("commit", "-q", "-m", "mode back")
+        self.on_main({"run.sh": "echo\necho 2\n"})
+        self.merge()
+        self.assertEqual(self.since(), "verdict: new")
+        self.assertTrue(any(r.startswith("run.sh\t(back as in the target branch) mode") for r in self.read("removed.new")))
+
+    def test_the_target_edits_a_file_the_branch_renamed(self):
+        self.git("mv", "lost.kt", "found.kt")
+        self.git("commit", "-q", "-m", "rename")
+        self.git("tag", "-f", "base")
+        self.on_main({"lost.kt": "x\nY\n"})
+        self.merge()
+        self.assertEqual(self.since(), "verdict: nothing-new")
+
+    def test_a_rename_made_by_the_target(self):
+        self.git("checkout", "-q", "main")
+        self.git("mv", "lost.kt", "moved.kt")
+        self.git("commit", "-q", "-m", "rename")
+        self.git("checkout", "-q", "feature")
+        self.merge()
+        self.assertEqual(self.since(), "verdict: nothing-new")
+
+    def test_the_target_deletes_a_file_without_lines(self):
+        self.on_main({"wrapper.jar": None})
+        self.merge()
+        self.assertEqual(self.since(), "verdict: nothing-new")
+        self.assertEqual(self.read("removed.new"), [])
+
+
+class OwnTest(RepoTest):
+    def test_since_still_names_an_unread_file_from_before_the_baseline(self):
+        self.save({"wrapper.jar": b"\0\2\3"})
+        self.git("tag", "-f", "base")
+        self.save({"a.kt": "one\ntwo\nthree\nmine\nmore\n"})
+        self.positions("--spec", "base..feature", "--own", "main...feature")
+        self.assertEqual(self.read("unread.txt"), ["wrapper.jar\tbinary"])
+        self.assertIn("wrapper.jar", self.read("touched.txt"))
+
+    def test_an_untracked_nested_repository_is_unread(self):
+        inner = self.repo / "sub" / "inner"
+        inner.mkdir(parents=True)
+        subprocess.run(["git", "-C", str(inner), "init", "-q"], env=ENV, check=True, capture_output=True)
+        (inner / "f.kt").write_text("x\n")
+        self.positions("--spec", "HEAD", "--untracked")
+        self.assertIn("sub/inner/\tnested repository", self.read("unread.txt"))
+
+
 if __name__ == "__main__":
     unittest.main()

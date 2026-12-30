@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import importlib.util
 import io
+import os
 import stat
 import subprocess
 import signal
@@ -233,15 +234,66 @@ class BaselineTest(unittest.TestCase):
 
     def test_newest_of_full_reviews_and_approvals_by_time_not_by_text(self):
         """'...:00Z' sorts after '...:00.405Z' as text although it is earlier."""
-        self.assertEqual(self.shas([("2026-01-01T10:00:00Z", tag("aa", 1), "x")], [("2026-01-01T10:00:00.405Z", "bb")]), ["bb", "aa"])
-        self.assertEqual(self.shas([("2026-01-02T10:00:00Z", tag("aa", 1), "x")], [("2026-01-01T10:00:00Z", "bb")]), ["aa", "bb"])
+        self.assertEqual(self.shas([("2026-01-01T10:00:00Z", tag("aa", 1), "aa")], [("2026-01-01T10:00:00.405Z", "bb")]), ["bb", "aa"])
+        self.assertEqual(self.shas([("2026-01-02T10:00:00Z", tag("aa", 1), "aa")], [("2026-01-01T10:00:00Z", "bb")]), ["aa", "bb"])
 
     def test_threads_from_before_the_revision_was_written_down_are_the_last_resort(self):
         old = ("2026-01-05T00:00:00Z", tag(), "cc")
-        self.assertEqual(self.shas([old, ("2026-01-01T00:00:00Z", tag("aa", 1), "x")]), ["aa"])
+        self.assertEqual(self.shas([old, ("2026-01-01T00:00:00Z", tag("aa", 1), "aa")]), ["aa"])
         self.assertEqual(M.baselines([old, ("2026-01-06T00:00:00Z", "by hand", "dd"), ("2026-01-07T00:00:00Z", tag("ee", 0), "ee")], []),
                          [("cc", M.UNKNOWN)])
         self.assertEqual(self.shas([("2026-01-05T00:00:00Z", tag(), None)]), [])
+
+    def test_a_marker_rewritten_to_a_later_head_is_not_a_review(self):
+        """Whoever may edit my comment may rewrite its marker: only the revision the forge recorded counts."""
+        self.assertEqual(self.shas([("2026-01-01T00:00:00Z", tag("bb", 1), "aa")]), [])
+        self.assertEqual(self.shas([("2026-01-01T00:00:00Z", tag("bb", 1), None)]), [])
+        self.assertEqual(self.shas([("2026-01-01T00:00:00Z", tag("aabb", 1), "aabbccdd")]), ["aabbccdd"])  # a short rev
+        # and on a real MR: written on h1, the author pushed h2 and rewrote the marker to it
+        versions = [{"head_commit_sha": "h2", "created_at": "2026-01-03"}, {"head_commit_sha": "h1", "created_at": "2026-01-01"}]
+        note = {"author": {"username": "me"}, "system": False, "body": tag("h2", 1), "created_at": "2026-01-02",
+                "resolvable": True, "position": {"head_sha": "h2"}}
+        self.assertEqual(M.gitlab_baselines("me", [{"notes": [note]}], versions), [])
+        first = {"body": tag("h2", 1), "author": {"login": "me"}, "createdAt": "2026-01-02", "originalCommit": {"oid": "h1"}}
+        self.assertEqual(M.github_baselines("me", [], [{"first": {"nodes": [first]}}]), [])
+
+    def test_an_approval_of_someone_else_is_not_mine(self):
+        review = {"user": {"login": "other"}, "state": "APPROVED", "submitted_at": "2026-01-02T00:00:00Z", "commit_id": "h2"}
+        self.assertEqual(M.github_baselines("me", [review], []), [])
+        self.assertEqual(M.github_baselines("other", [review], []), [("h2", "your approval")])
+        note = {"author": {"username": "other"}, "system": True, "body": "approved this merge request", "created_at": "2026-01-02"}
+        versions = [{"head_commit_sha": "h2", "created_at": "2026-01-01"}]
+        self.assertEqual(M.gitlab_baselines("me", [{"notes": [note]}], versions), [])
+        self.assertEqual(M.gitlab_baselines("other", [{"notes": [note]}], versions), [("h2", "your approval")])
+
+    def test_the_plan_names_a_baseline_of_unknown_completeness(self):
+        old = {"body": tag(), "author": {"login": "me"}, "createdAt": "2026-01-02", "originalCommit": {"oid": "h1"}}
+        thread = {"isResolved": True, "first": {"nodes": [old]}, "last": {"nodes": [old]}}
+        pr = {"isDraft": False, "changedFiles": 1, "headRefOid": "h2"}
+        commits = [{"sha": "h1", "parents": []}, {"sha": "h2", "parents": [{"sha": "h1"}]}]
+        got = M.github_pr("me", pr, False, [], [thread], commits)
+        self.assertEqual((got["reviewed_sha"], got["unknown"]), ("h1", True))
+        bucket, detail, _ = M.classify(got)
+        self.assertEqual(bucket, "delta")
+        self.assertIn("baseline: " + M.UNKNOWN, M.noted(got, bucket, detail))
+        self.assertEqual(M.noted({**got, "unknown": False}, bucket, detail), detail)
+        self.assertEqual(M.noted(got, "review", ""), "")  # a full review follows: nothing to warn about
+        full = {**old, "body": tag("h1", 1)}
+        got = M.github_pr("me", pr, False, [], [{**thread, "first": {"nodes": [full]}}], commits)
+        self.assertFalse(got["unknown"])
+
+    def test_in_clone_asks_git(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+            for cmd in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c"]):
+                subprocess.run(["git", "-C", d, *cmd], env=env, check=True, capture_output=True)
+            here = os.getcwd()
+            os.chdir(d)
+            try:
+                self.assertTrue(M.in_clone("HEAD"))
+                self.assertFalse(M.in_clone("f" * 40))
+            finally:
+                os.chdir(here)
 
     def test_a_person_quoting_a_marker_did_not_review(self):
         for lead in ("> ", "see ", "`"):
@@ -282,7 +334,7 @@ class BaselineFromTheForgeTest(unittest.TestCase):
             if "graphql" not in cmd:
                 return M.json.dumps({"login": "me"} if cmd[-1] == "user" else [[]])
             asked = next(a for a in cmd if a.startswith("query=")).split("first:comments", 1)[1].split("last:comments")[0]
-            first = {"body": tag("aa", 1), "author": {"login": "me"}, "createdAt": "2026-01-01T00:00:00Z", "originalCommit": {"oid": "zz"}}
+            first = {"body": tag("aa", 1), "author": {"login": "me"}, "createdAt": "2026-01-01T00:00:00Z", "originalCommit": {"oid": "aa"}}
             node = {"isResolved": True, "first": {"nodes": [{k: v for k, v in first.items() if k in asked}]},
                     "last": {"nodes": [{"author": {"login": "me"}}]}}
             return M.json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {
@@ -296,10 +348,24 @@ class BaselineFromTheForgeTest(unittest.TestCase):
             if not cmd[-1].endswith("&page=1"):
                 return "[]"
             note = {"author": {"username": "me"}, "body": tag("aa", 1), "created_at": "2026-01-02T00:00:00Z", "system": False,
-                    "resolvable": True, "position": {"head_sha": "zz"}}
+                    "resolvable": True, "position": {"head_sha": "aa"}}
             return M.json.dumps([{"notes": [note]}] if "/discussions" in cmd[-1] else
-                                [{"head_commit_sha": "zz", "created_at": "2026-01-01T00:00:00Z"}])
+                                [{"head_commit_sha": "aa", "created_at": "2026-01-01T00:00:00Z"}])
         self.assertEqual(self.baseline("gitlab", answer), "baseline: aa (a full review)")
+
+    def test_repo_names_the_project_when_it_is_not_origins(self):
+        asked = []
+
+        def answer(cmd):
+            asked.append(cmd[-1])
+            return '{"username": "me"}' if cmd[-1] == "user" else "[]"
+        out = io.StringIO()
+        with mock.patch.object(M, "detect", return_value=("gitlab", "h", "o/r")), mock.patch.object(M, "sh", side_effect=answer), \
+                contextlib.redirect_stdout(out):
+            M.baseline(argparse.Namespace(number=7, forge=None, repo="g/other"))
+        paths = [p for p in asked if p != "user"]
+        self.assertTrue(paths and all(p.startswith("projects/g%2Fother/merge_requests/7/") for p in paths), paths)
+        self.assertTrue(out.getvalue().startswith("baseline: none"), out.getvalue())
 
 
 class RunTest(unittest.TestCase):

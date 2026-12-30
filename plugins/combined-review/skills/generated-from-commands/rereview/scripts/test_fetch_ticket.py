@@ -408,7 +408,7 @@ def test_discover_lists_issue_fields():
         return {"names": {"parent": "Parent", "customfield_1": "Releases", "customfield_2": "Precondition", "summary": "Summary"},
                 "fields": {"summary": "Title", "parent": {"key": "P-1", "fields": {"summary": "Feature"}},
                            "customfield_1": [{"key": "R-1"}, {"key": "R-2"}], "customfield_2": "line1\n  line2 " + "x" * 80,
-                           "labels": [], "customfield_3": None, "project": {"key": "CPT"}}}
+                           "labels": [], "customfield_3": None, "project": {"key": "PROJ"}}}
     r = m.discover("PROJ-1", get)
     assert r["issue_fields"] == [{"id": "parent", "name": "Parent", "example": "P-1 — Feature"}]
     assert r["text_fields"] == [{"id": "customfield_2", "name": "Precondition", "preview": ("line1 line2 " + "x" * 80)[:60]}] and r["notes"] == []

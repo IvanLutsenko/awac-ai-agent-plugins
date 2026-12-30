@@ -186,8 +186,18 @@ def since(a):
     # Added since, absent from the PR/MR diff and not brought by the target: the author undid a change.
     back = Counter((sign, path, text) for sign, path, n, text in lines(patch) if sign == "+" and f"{path}:{n}" not in new) - target
     removed += [f"{path}\t(back as in the target branch) {text}" for _, path, text in sorted(back.elements())]
+    # A merge of the target resolved against it changes no line of the branch, yet the PR/MR now undoes what
+    # the target did: a line the PR/MR diff gained that neither its diff at the baseline nor the delta holds.
+    moved_to = {old: path for _, _, _, status, old, path in entries(*delta) if status == "R"}
+    was = Counter((sign, moved_to.get(path, path) if sign == "+" else path, text)
+                  for sign, path, _, text in lines(diff(old_base, a.baseline)))
+    now = Counter((sign, path, text) for sign, path, _, text in lines(diff(a.spec)))
+    undone = now - was - Counter((sign, path, text) for sign, path, _, text in lines(patch))
+    removed += [f"{path}\t(the target's change undone by a merge) {sign}{text}" for sign, path, text in sorted(undone.elements())]
     # What changes a file without changing a line in it, unless the target branch did the same.
-    theirs = {path: (mode, blob) for _, mode, blob, _, _, path in entries("--no-renames", old_base, new_base)}
+    target_files = entries("--no-renames", old_base, new_base)
+    theirs = {path: (mode, blob) for _, mode, blob, _, _, path in target_files}
+    their_modes = {path for old_mode, mode, _, _, _, path in target_files if old_mode != mode}
     left_by_target = lambda path: theirs.get(path, ("",))[0] == GONE
     with_lines, binary = {path for _, path, _, _ in lines(patch)}, binaries(*delta)
     for _, mode, blob, status, old, path in entries(*delta):
@@ -200,7 +210,9 @@ def since(a):
     blind, moved = unread(a.spec), unread(*delta)
     for _, mode, blob, _, _, path in entries(*delta):
         why, there = moved.get(path), theirs.get(path)
-        by_target = there and there[0] == mode and (there[1] == blob or (why or "").startswith("mode "))
+        # a mode is the target's doing only when the target changed the mode, not just the content
+        by_target = (why and there and there[0] == mode and ("mode " not in why or path in their_modes)
+                     and (why.startswith("mode ") or there[1] == blob))
         if why and path not in blind and not by_target:
             removed.append(f"{path}\t(back as in the target branch) {why}")
     write(a.out, "touched.txt", sorted(touched(a.spec) | touched(*delta)))

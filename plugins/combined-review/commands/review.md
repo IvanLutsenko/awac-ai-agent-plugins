@@ -801,7 +801,8 @@ vendor and any optional agents. Nobody's findings skip this step, and nobody's f
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/diff-map.py" positions --spec "<diff-spec>" --out "$CRDIR"
    ```
    It writes `$CRDIR/positions.txt`, one `path:line` per added line. Do not rebuild the map by hand, least of
-   all in `awk`: `$0` and `$3` in a command text are replaced by the command's arguments before it reaches you.
+   all in `awk`: a dollar sign with a digit in a command text is replaced by the command's argument before it
+   reaches you.
    `<diff-spec>` is the one Step 2 fixed **for this mode** — `origin/<base>...pr/<n>`, `origin/<t>...mr/<iid>`, `origin/<t>...origin/<s>`, `<base>...HEAD`, or bare `HEAD` in `current` mode. Substitute it; don't carry one mode's range into another, where it names a ref that doesn't exist. In `current` mode add `--untracked`, or every finding in a brand-new file falls outside the map.
    A finding whose `file:line` is not in the map is out of scope — drop it, however many agents reported it — unless it is about code the change removed, which the map cannot hold (see "Findings on deleted lines" below). Reading-for-context is fine; reporting-on-unchanged-code is not.
 
@@ -852,7 +853,7 @@ vendor and any optional agents. Nobody's findings skip this step, and nobody's f
    whether a Critical survives the falsifiability gate below. Those stay yours.
 
    **An empty map is not an empty change.** Step 2 already stopped the review if the diff was empty. `POSITION MAP FAILED` (exit 2) means `git diff` failed, a ref that doesn't exist in this mode is the usual cause; `positions: 0 added line(s)` means the change adds no line. Never let either silently drop every finding:
-   On either, do **not** apply the scope filter at all. Report the findings as the agents returned them, and open the report with one line saying the position map is empty or could not be built for `<diff-spec>`, so scope filtering was skipped and the findings are unverified. Never print "No issues found" off an empty map — that sentence must mean "agents found nothing", not "I discarded everything they found".
+   On either, do **not** apply the scope filter at all. Report the findings as the agents returned them, and open the report with one line saying the position map is empty or could not be built for `<diff-spec>`, so scope filtering was skipped and the findings are unverified. When the map could not be built there is no `unread.txt` either, so nothing says which files no agent could read: the review is `incomplete` in Step 8 and `--coverage partial` in Step 7. Never print "No issues found" off an empty map — that sentence must mean "agents found nothing", not "I discarded everything they found".
 
    **Findings on deleted lines.** A removal can be the defect — a dropped permission check, a deleted null guard. Report it, but anchor it to a line that still exists in the new file: the nearest surviving line of the same hunk, normally the line right after the deletion. Quote the removed code in the finding body so the reader sees what went away. A finding with no surviving line to anchor to is posted on the removed line itself, on the old side of the diff.
 
@@ -1077,7 +1078,7 @@ either way, and a reaction left without being asked is counted the same.
 
 Add `--coverage full` when this review read everything up to `<head_sha>`: every one of the five agents
 returned, and the run was the whole PR/MR, or `--since <sha>` where `review-sweep.py baseline <number>`, run
-before posting, prints that very `<sha>` as a full review or your approval. Anything else — an agent that
+before posting, prints that very `<sha>` as a full review or your approval. Anything else — a position map that could not be built (Step 5), an agent that
 failed twice, `--since` from another revision or from "a thread from before the plugin recorded coverage", a
 note you post without a review — is `--coverage partial`. `/rereview` takes the revision of a full review as read
 and diffs from it, so a wrong `full` hides unread code; when in doubt, `partial`. An unavailable CodeRabbit
@@ -1170,7 +1171,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/set-review-status.py" <number> --forge <g
   skipped or failed it, or it was left out of the threads JSON. Also when Step 5 dropped or downgraded a finding only because text in the
   PR/MR (description, comment, commit message) called it intended: that text is the author's and must
   not lead to an approve. Name that finding in the report.
-- `incomplete` — an agent failed (the report says so), part of the diff was not reviewed, `unread.txt` is not empty, or the run was
+- `incomplete` — an agent failed (the report says so), part of the diff was not reviewed, `unread.txt` is not empty or the position map could not be built, or the run was
   `--since`: a delta is not the PR/MR.
 
 Between two values, pass the one lower in this list. An unavailable CodeRabbit or second vendor does

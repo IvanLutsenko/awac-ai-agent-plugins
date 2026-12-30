@@ -153,19 +153,35 @@ def baselines(threads, approvals):
     Counted: a thread whose marker says the review that posted it was complete (`full=1`, up to `rev`), and
     an approval. Not counted: a comment typed by hand, request changes, a review an agent dropped out of -
     each can sit on a revision nobody read through. Only when nothing counts: threads marked before the
-    marker carried `rev` (plugin < 1.31)."""
+    marker carried `rev` (plugin < 1.31).
+
+    The marker is text, and on both forges people other than you can edit your comment. So `rev` counts only
+    when it names the revision the forge itself recorded for the thread, and that record is what is returned:
+    a marker rewritten to a later head counts for nothing. Not covered: an edit that makes a thread claim a
+    complete review of the revision it was written on - `full=0` rewritten to `full=1`, `rev` and `full`
+    deleted (the thread then reads as one from before 1.31), a marker appended to a comment typed by hand."""
     marked = [(at, parse_marker(body), sha) for at, body, sha in threads]
     marked = [(at, m, sha) for at, m, sha in marked if m is not None]
-    found = ([(at, m["rev"], "a full review") for at, m, _ in marked if m.get("full") == "1" and "rev" in m]
+    found = ([(at, sha, "a full review") for at, m, sha in marked
+              if m.get("full") == "1" and "rev" in m and sha and sha.startswith(m["rev"])]
              + [(at, sha, "your approval") for at, sha in approvals]
              or [(at, sha, UNKNOWN) for at, m, sha in marked if "rev" not in m and sha])
     return [(sha, why) for _, sha, why in sorted(found, key=lambda c: ts(c[0]), reverse=True)]
 
 
 def reviewed(found, head, commits):
-    """The baseline a sweep starts from: the best one still in the PR/MR, else the best one (its loss is reported)."""
+    """(sha, why) of the baseline a sweep starts from: the best one still in the PR/MR, else the best one (its
+    loss is reported); (None, None) without one."""
     known = {head, *(c["sha"] for c in commits)}
-    return next((sha for sha, _ in found if sha in known), found[0][0] if found else None)
+    return next(((sha, why) for sha, why in found if sha in known), found[0] if found else (None, None))
+
+
+def noted(pr, bucket, detail):
+    """The plan's detail, saying so when what follows starts from a review of unknown completeness: whoever
+    posts the findings must not record them as a full review (`--coverage`)."""
+    if not pr.get("unknown") or bucket in ("review", "hold"):  # a full review follows, or nothing does
+        return detail
+    return "; ".join(filter(None, [detail, f"baseline: {UNKNOWN}"]))
 
 
 # --- GitHub ---------------------------------------------------------------------------------------
@@ -211,13 +227,14 @@ def github_pr(me, pr, requested, reviews, threads, commits):
     decisive = [r for r in reviews if (r.get("user") or {}).get("login") == me
                 and r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")]
     head = pr["headRefOid"]
-    seen = reviewed(github_baselines(me, reviews, threads), head, commits)
+    seen, why = reviewed(github_baselines(me, reviews, threads), head, commits)
     opened = [t for t in mine if not t["isResolved"]]
     state = decisive[-1]["state"] if decisive else None
     # GitHub has no "waiting for author" state: the ball is theirs only while nothing moved.
     ball = ("mine" if requested or not seen or seen != head or state == "DISMISSED"
             else "done" if state == "APPROVED" else "author")
     return {"draft": pr["isDraft"], "files": pr["changedFiles"], "head": head, "ball": ball, "reviewed_sha": seen,
+            "unknown": why == UNKNOWN,
             "open_threads": len(opened), "answered": sum(login(t["last"]["nodes"][0]) != me for t in opened),
             "commits": [{"sha": c["sha"], "parents": [p["sha"] for p in c["parents"]]} for c in commits]}
 
@@ -280,11 +297,11 @@ def gitlab_mr(me, mr, approved_by, state, discussions, versions, commits):
     opened = [d for d in mine if not d["notes"][0].get("resolved")]
     human = lambda d: [n for n in d["notes"] if not n["system"]]
     commits = [{"sha": c["id"], "parents": c["parent_ids"]} for c in commits]
-    seen = reviewed(gitlab_baselines(me, discussions, versions), mr["sha"], commits)
+    seen, why = reviewed(gitlab_baselines(me, discussions, versions), mr["sha"], commits)
     ball = ("done" if me in approved_by or state == "approved"
             else "author" if state in ("requested_changes", "reviewed") else "mine")
     return {"draft": mr["draft"], "files": int(str(mr.get("changes_count") or 0).rstrip("+") or 0),
-            "head": mr["sha"], "ball": ball, "reviewed_sha": seen, "open_threads": len(opened),
+            "head": mr["sha"], "ball": ball, "reviewed_sha": seen, "unknown": why == UNKNOWN, "open_threads": len(opened),
             "answered": sum(who(human(d)[-1]) != me for d in opened),
             "commits": commits}
 
@@ -326,6 +343,7 @@ def plan(args):
     items = []
     for meta, pr in (github_plan if forge == "github" else gitlab_plan)(repo):
         bucket, detail, steps = classify(pr)
+        detail = noted(pr, bucket, detail)
         ref = f"{'!' if forge == 'gitlab' else ''}{meta['number']}"
         items.append({"number": meta["number"], "ref": ref, "title": meta["title"], "author": meta["author"]["login"],
                       "url": meta["url"], "updated": meta["updatedAt"][:10], "head": pr["head"],
