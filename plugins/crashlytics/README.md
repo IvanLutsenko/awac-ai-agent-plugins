@@ -70,7 +70,7 @@ gcloud services enable firebasecrashlytics.googleapis.com --project=YOUR_PROJECT
 
 ### One-time permission allowlist (recommended)
 
-After install, run once to add the calls the plugin makes to your settings.json — eliminates permission prompts during `/crash-report`:
+After install, run once to add the calls the plugin makes to your settings.json, so `/crash-report` asks for permission less often:
 
 ```bash
 /crashlytics:install-permissions

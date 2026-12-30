@@ -1,6 +1,6 @@
 ---
 name: crashlytics-install-permissions
-description: Add Crashlytics plugin's read-only commands to your settings.json allowlist (no more permission prompts during /crash-report). Use when the user invokes /install-permissions.
+description: Add the exact calls the Crashlytics plugin makes to your settings.json allowlist (fewer permission prompts during /crash-report). Use when the user invokes /install-permissions.
 version: 0.1.0
 ---
 
@@ -13,7 +13,7 @@ version: 0.1.0
 # Install Crashlytics permissions
 
 Adds the Bash and MCP calls the Crashlytics plugin makes to your settings.json
-allowlist so `/crashlytics:crash-report` runs without permission prompts.
+allowlist so `/crashlytics:crash-report` asks for permission less often.
 
 **What gets added** — rules for the calls the plugin makes that would otherwise ask. They read
 the repository and Firebase. What they write: fetched refs, the prerequisites marker, and the
@@ -26,7 +26,7 @@ Firebase project and app ids that `fetch-crash-data.py` fills into an existing
 - crashlytics scripts (validate-report.py, fetch-crash-data.py, check-prerequisites.sh)
 - MCP read tools: `crashlytics_get_*`, `crashlytics_list_*`, `crashlytics_batch_get_events`, `crashlytics_get_report`, `firebase_get_*`, `firebase_list_*`
 
-**What is NEVER added** — write/auth/destructive operations:
+**What is NEVER added** — calls that change your code or git history, Firebase data or the login:
 - `git push`, `git commit`, `git reset`, `git rebase`, `git clean`
 - `crashlytics_update_issue`, `crashlytics_create_note`, `crashlytics_delete_note`
 - `firebase_login`, `firebase_logout`, `firestore_*`, `auth_*`, `storage_*`, `messaging_*`, `realtimedatabase_*`, `remoteconfig_*`
@@ -174,7 +174,7 @@ Crashlytics allowlist installed.
   Added: {N} rule(s)
 
 Restart your current Claude Code session for permissions to take effect.
-Run /crashlytics:crash-report again — no permission prompts on read-only steps.
+Run /crashlytics:crash-report again — the calls listed above no longer ask (writes into .claude/ still may).
 ```
 
 ## Notes

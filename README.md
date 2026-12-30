@@ -84,7 +84,7 @@ Multi-platform crash analysis for Android & iOS with git blame forensics, code-l
 **Installation:**
 ```bash
 /plugin install crashlytics
-/crashlytics:install-permissions   # one-time: add read-only git/MCP to allowlist
+/crashlytics:install-permissions   # one-time: allow the exact calls the plugin makes
 ```
 
 **Quick Start:**
