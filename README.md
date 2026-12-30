@@ -244,15 +244,16 @@ Project tracking, task management with kanban boards, bug logging, decision reco
 /track-stop                 # Save session to Obsidian
 ```
 
-**Status:** ✅ Production Ready | **Version:** 4.5.11
+**Status:** ✅ Production Ready | **Version:** 4.5.12
 
-**What's New in 4.5.11:**
-- **Fixed:** `restoreProject` puts a subproject back under its parent. It used to land at the top of the vault. The dashboard keeps the place in `archived-from`; when it does not, or when the parent is gone, the project goes to the top and the answer says so. A folder renamed in `_archive` comes back under its new name.
-- **Fixed:** subprojects of two parents with the same name can both be archived: the second one becomes `name (parent)`.
-- **Fixed:** `deleteProject` and `archiveProject` refuse a folder that is not a project (no dashboard, README or board), such as `.obsidian` or `alpha/Sessions`. `createProject` refuses `_archive`, `Sessions` and names that start with a dot, and a parent in the archive.
-- **Fixed:** `deleteProject` and `archiveProject` do not reach outside the vault through a symlinked folder, and a short name no longer finds a project in a hidden folder such as `.trash`.
-- **Fixed:** a description of several lines is one line in the dashboard properties. Its other lines used to be read as properties.
-- **Changed:** the slash commands no longer pre-approve `deleteProject`, `archiveProject`, `restoreProject` and `initVault`: each call asks, unless your own settings allow it.
+**What's New in 4.5.12:**
+- **Fixed:** two Claude sessions in one folder. `/clear` or a new session no longer ends the tracking of another session that still runs: the tracking file now records the Claude process that owns it. `claude --resume` takes the file over. `/projects` and `/project-new` no longer replace the record of a running session, and save the one a finished session left.
+- **Fixed:** `listProjects` shows projects that have only a README or a board. They used to be missing, archived ones too.
+- **Fixed:** the status of a bug is its own status line. A line quoted in the text used to be closed or counted instead. The same for the status of a decision.
+- **Fixed:** `closeBug` and `closeDecision` keep the resolution or the reason when the note has no `Next Steps` or `Consequences` section. `closeDecision` refuses a decision that is not active.
+- **Fixed:** `initVault` and the config accept a path with `~` or `$HOME`. It used to create a folder named `~`. `initVault` refuses an empty or relative path.
+- **Fixed:** several `git commit` calls joined in one command are recorded, not only the first one. Calls inside quotes or after a message of several lines can still be missed. Hooks that run at the same time no longer empty the tracking file. The duration of a session is recorded on Linux too.
+- **Changed:** `archiveProject` refuses a project that is a relative symlink: in the archive it would lead nowhere.
 
 **Features:**
 - Auto-tracking via hooks (PreCompact, SessionStart, PostToolUse)

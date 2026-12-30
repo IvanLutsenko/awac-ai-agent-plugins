@@ -63,6 +63,45 @@ teardown() { teardown_tracking_dir; teardown_vault; }
   [ -f "$TRACKING_FILE" ]
 }
 
+@test "old tracking of a session that still runs is not an orphan" {
+  setup_vault_project "busy-project"
+  create_tracking_file "busy-project" "goal" "$(jq -nr 'now - 600 | todate')"
+  set_owner 1 # always running
+  result=$(hook_input "$TEST_DIR" | CLAUDE_PID=$$ "$HOOKS_DIR/session-startup.sh")
+  assert_json_field "$result" ".systemMessage" "Tracking active in another session: busy-project"
+  [ -f "$TRACKING_FILE" ]
+  [ -z "$(find "$VAULT_DIR" -name 'Session - *')" ]
+}
+
+@test "a session that goes on with recent tracking becomes its owner" {
+  sleep 0 & finished=$!
+  wait "$finished"
+  create_tracking_file "recent-project" "goal" "$(jq -nr 'now - 60 | todate')"
+  set_owner "$finished"
+  result=$(hook_input "$TEST_DIR" | CLAUDE_PID=$$ "$HOOKS_DIR/session-startup.sh")
+  assert_json_field "$result" ".systemMessage" "Tracking active: recent-project"
+  [ "$(jq .pid "$TRACKING_FILE")" = "$$" ]
+
+  create_tracking_file "recent-project" # no pid: an older version or Codex, the owner is unknown
+  hook_input "$TEST_DIR" | CLAUDE_PID=$$ "$HOOKS_DIR/session-startup.sh" >/dev/null
+  [ "$(jq 'has("pid")' "$TRACKING_FILE")" = "false" ]
+}
+
+@test "tracking of a finished session is an orphan, also when its pid belongs to a later process" {
+  setup_vault_project "stale-project"
+  sleep 0 & finished=$!
+  wait "$finished"
+  sleep 30 3>&- & later=$!
+  for pid in "$finished" "$later"; do
+    started=$(jq -nr 'now - 600 | todate')
+    create_tracking_file "stale-project" "old goal" "$started"
+    set_owner "$pid" "$started"
+    result=$(hook_input "$TEST_DIR" | CLAUDE_PID=$$ "$HOOKS_DIR/session-startup.sh")
+    [ "$(echo "$result" | jq -r .systemMessage)" = "Orphan session [stale-project] saved to vault." ] || { kill "$later"; return 1; }
+  done
+  kill "$later"
+}
+
 @test "orphan in a folder with a quote in its name is saved" {
   setup_vault_project "stale-project"
   create_tracking_file "stale-project" "old goal" "$(jq -nr 'now - 600 | todate')"

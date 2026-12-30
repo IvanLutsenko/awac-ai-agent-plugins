@@ -66,20 +66,25 @@ async function isInsideVault(vaultPath, dir) {
 async function nameOnDisk(dir) {
     return path.basename((await fs.lstat(dir)).isSymbolicLink() ? dir : await fs.realpath(dir));
 }
-/** A project is a folder with a dashboard, README or board. Moving and deleting are for projects of the vault only. */
-async function requireProject(vaultPath, dir) {
-    if (!(await isInsideVault(vaultPath, path.dirname(dir))))
-        throw new Error(`"${dir}" is outside the vault. Nothing was changed.`);
+async function hasProjectFile(dir) {
     for (const file of PROJECT_FILES) {
         try {
             await fs.lstat(path.join(dir, file));
-            return;
+            return true;
         }
         catch (err) {
             if (err?.code !== "ENOENT")
                 throw err;
         }
     }
+    return false;
+}
+/** A project is a folder with a dashboard, README or board. Moving and deleting are for projects of the vault only. */
+async function requireProject(vaultPath, dir) {
+    if (!(await isInsideVault(vaultPath, path.dirname(dir))))
+        throw new Error(`"${dir}" is outside the vault. Nothing was changed.`);
+    if (await hasProjectFile(dir))
+        return;
     throw new Error(`"${dir}" is not a project: it has no ${PROJECT_FILES.join(", ")}. Nothing was changed.`);
 }
 /** Subprojects of two parents can share a name, and the archive is flat: the second one gets this name. */
@@ -107,6 +112,16 @@ async function findProjectByName(dir, name, matches) {
     }
     catch { }
 }
+// addBug writes this line. Only a note without it, changed by hand, is searched for the label anywhere.
+const BUG_STATUS = /^- \*\*Status:\*\* (.*)$/m;
+const isClosedBug = (content) => content.match(BUG_STATUS)?.[1].startsWith("Closed") ?? content.includes("**Status:** Closed");
+// In the properties only: the text can hold the same line
+const ACTIVE_DECISION = /^(---\n(?:(?!---\n).*\n)*?status:[ \t]*)(["']?)Active\2[ \t]*\n/;
+/** Put a section before a heading, or at the end of a note that has no such heading. */
+function addSection(content, section, before) {
+    const at = content.search(new RegExp(`^${before}\\b`, "m"));
+    return at === -1 ? `${content.trimEnd()}\n\n${section}\n` : `${content.slice(0, at)}${section}\n\n${content.slice(at)}`;
+}
 // Проект, который не удалось прочитать. Возвращаем заглушку вместо того чтобы
 // молча выкинуть его из списка: пустой список неотличим от «проектов нет».
 function unreadableProject(name, projectPath, archived, err) {
@@ -121,15 +136,12 @@ function unreadableProject(name, projectPath, archived, err) {
         error: err?.code ? String(err.code) : String(err?.message ?? err),
     };
 }
-async function scanProject(projectPath, name, archived, isSubproject = false) {
+async function scanProject(projectPath, name, archived) {
     const dashboardPath = path.join(projectPath, "!Project Dashboard.md");
-    const readmePath = path.join(projectPath, "README.md");
     let frontmatter = {};
-    let hasDashboard = false;
     try {
         const parsed = await parseMarkdown(dashboardPath);
         frontmatter = parsed.frontmatter;
-        hasDashboard = true;
     }
     catch (err) {
         // Отсутствие дашборда — штатная ситуация. Любая другая ошибка (нет прав,
@@ -137,19 +149,9 @@ async function scanProject(projectPath, name, archived, isSubproject = false) {
         // не известно, а не что его нет. Пробрасываем наверх.
         if (err?.code !== "ENOENT")
             throw err;
-        // No dashboard — for subprojects, check README
-        if (isSubproject) {
-            try {
-                await fs.stat(readmePath);
-                // README exists, treat as subproject
-            }
-            catch {
-                return null; // Neither dashboard nor README
-            }
-        }
-        else {
-            return null; // Top-level projects require a dashboard
-        }
+        // A README in .trash or Sessions does not make a project of it
+        if (SKIPPED_FOLDER.test(name) || !(await hasProjectFile(projectPath)))
+            return null;
     }
     const files = await fs.readdir(projectPath);
     const bugFiles = files.filter(f => f.startsWith("BUG -") && f.endsWith(".md"));
@@ -158,7 +160,7 @@ async function scanProject(projectPath, name, archived, isSubproject = false) {
     for (const bf of bugFiles) {
         try {
             const bugContent = await readNote(path.join(projectPath, bf));
-            if (!bugContent.includes("**Status:** Closed"))
+            if (!isClosedBug(bugContent))
                 openBugs++;
         }
         catch {
@@ -172,7 +174,7 @@ async function scanProject(projectPath, name, archived, isSubproject = false) {
         if (sub.isDirectory() && !SKIPPED_FOLDER.test(sub.name)) {
             const subPath = path.join(projectPath, sub.name);
             try {
-                const subProject = await scanProject(subPath, sub.name, archived, true);
+                const subProject = await scanProject(subPath, sub.name, archived);
                 if (subProject)
                     subprojects.push(subProject);
             }
@@ -199,7 +201,7 @@ export async function listProjects(vaultPath, args) {
     const entries = await fs.readdir(vaultPath, { withFileTypes: true });
     const projects = [];
     for (const entry of entries) {
-        if (entry.isDirectory() && entry.name !== "_archive") {
+        if (entry.isDirectory() && !inArchive(entry.name)) {
             const projectPath = path.join(vaultPath, entry.name);
             try {
                 const project = await scanProject(projectPath, entry.name, false);
@@ -263,7 +265,7 @@ export async function getProject(vaultPath, args) {
             const title = bf.replace("BUG - ", "").replace(/\.md$/, "");
             try {
                 const bugContent = await readNote(path.join(projectPath, bf));
-                const isClosed = bugContent.includes("**Status:** Closed");
+                const isClosed = isClosedBug(bugContent);
                 const priorityMatch = bugContent.match(/\*\*Priority:\*\* (\w+)/);
                 bugs.push({
                     title,
@@ -505,6 +507,9 @@ export const archiveProject = projectWriter(async (vaultPath, args) => {
     if (inArchive(from))
         throw new Error(`"${projectName}" is already in the archive`);
     await requireProject(vaultPath, projectPath);
+    if ((await fs.lstat(projectPath)).isSymbolicLink() && !path.isAbsolute(await fs.readlink(projectPath))) {
+        throw new Error(`"${projectPath}" is a relative symlink: moved to the archive it would lead nowhere. Nothing was changed.`);
+    }
     const archivePath = path.join(vaultPath, "_archive");
     await fs.mkdir(archivePath, { recursive: true });
     const parent = path.dirname(from);
@@ -670,19 +675,17 @@ export const closeBug = projectWriter(async (vaultPath, args) => {
     }
     const bugPath = path.join(projectPath, bugFile);
     let content = await readNote(bugPath);
-    if (!content.includes("**Status:** Open")) {
+    const own = content.match(BUG_STATUS);
+    const status = own ? own[1].startsWith("Open") && own : content.match(/^.*\*\*Status:\*\* Open.*$/m);
+    if (!status || status.index === undefined) {
         throw new Error(`Bug "${titleOf(bugFile)}" has no open status, nothing was changed: ${bugPath}`);
     }
-    // Update status from Open to Closed
-    content = content.replace("**Status:** Open", "**Status:** Closed");
-    // Add resolved date after Status line
     const resolvedDate = new Date().toISOString().split("T")[0];
-    content = content.replace("**Status:** Closed", `**Status:** Closed\n- **Resolved:** ${resolvedDate}`);
-    // Add resolution to Attempted Fixes if provided
-    if (resolution) {
-        content = content.replace("## Next Steps", () => `## Resolution\n${resolution}\n\n## Next Steps` // a function: "$&" in the text stays text
-        );
-    }
+    content = content.slice(0, status.index)
+        + `${status[0].replace("**Status:** Open", "**Status:** Closed")}\n- **Resolved:** ${resolvedDate}`
+        + content.slice(status.index + status[0].length);
+    if (resolution)
+        content = addSection(content, `## Resolution\n${resolution}`, "## Next Steps");
     await writeFileAtomic(bugPath, content);
     return {
         content: [{
@@ -1081,7 +1084,7 @@ export async function getResumeContext(vaultPath, args) {
     for (const bf of bugFiles) {
         try {
             const bugContent = await readNote(path.join(projectPath, bf));
-            if (!bugContent.includes("**Status:** Closed")) {
+            if (!isClosedBug(bugContent)) {
                 const priorityMatch = bugContent.match(/\*\*Priority:\*\*\s*(\w+)/);
                 openBugs.push({
                     title: bf.replace("BUG - ", "").replace(/\.md$/, ""),
@@ -1252,10 +1255,11 @@ export const closeDecision = projectWriter(async (vaultPath, args) => {
         throw new Error(`Decision DEC-${idStr} not found`);
     const filePath = path.join(decisionsPath, decFile);
     let content = await readNote(filePath);
-    content = content.replace(/^status: Active$/m, "status: Closed");
-    if (args.reason) {
-        content = content.replace(/## Consequences/, () => `## Close Reason\n${args.reason}\n\n## Consequences`);
-    }
+    if (!ACTIVE_DECISION.test(content))
+        throw new Error(`Decision DEC-${idStr} is not active, nothing was changed: ${filePath}`);
+    content = content.replace(ACTIVE_DECISION, "$1Closed\n");
+    if (args.reason)
+        content = addSection(content, `## Close Reason\n${args.reason}`, "## Consequences");
     await writeFileAtomic(filePath, content);
     return {
         content: [{
@@ -1311,7 +1315,7 @@ ${args.newConsequences}
     const newFilePath = path.join(decisionsPath, `DEC-${newIdStr} - ${sanitizeTitle(args.newTitle)}.md`);
     await fs.writeFile(newFilePath, newContent, { flag: "wx" });
     // Update old decision
-    oldContent = oldContent.replace(/^status: Active$/m, "status: Superseded");
+    oldContent = oldContent.replace(ACTIVE_DECISION, "$1Superseded\n");
     oldContent = oldContent.replace(/^superseded-by:\s*$/m, `superseded-by: DEC-${newIdStr}`);
     try {
         await writeFileAtomic(oldFilePath, oldContent);

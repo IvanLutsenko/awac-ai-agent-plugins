@@ -327,6 +327,41 @@ describe("archive / restore / delete", () => {
     await expect(restoreProject(vault, { project: "alpha" })).rejects.toThrow(/Moved to .*vault\/alpha".*EACCES/);
   });
 
+  it("archiveProject refuses a relative symlink, which would lead nowhere from the archive", async () => {
+    await fs.mkdir(path.join(sandbox, "real"));
+    await fs.writeFile(path.join(sandbox, "real", "README.md"), "# keep");
+    await fs.symlink("../real", path.join(vault, "plink"));
+    await expect(archiveProject(vault, { project: "plink" })).rejects.toThrow(/relative symlink/);
+    expect(await exists(path.join(vault, "plink", "README.md"))).toBe(true);
+  });
+
+  it("listProjects does not show service folders, whatever they hold", async () => {
+    for (const dir of [".trash", ".github", "Sessions", "_Archive", "_Archive/.trash"]) { // on macOS "_Archive" is "_archive"
+      await fs.mkdir(path.join(vault, dir), { recursive: true });
+      await fs.writeFile(path.join(vault, dir, "README.md"), "# x\n");
+    }
+    const names = async () => parse(await listProjects(vault, { includeArchived: true })).projects.map((p: any) => p.name);
+    expect(await names()).toEqual(["alpha"]);
+    for (const dir of [".dotfiles", "_archive/.old"]) { // older versions could create such projects
+      await fs.mkdir(path.join(vault, dir), { recursive: true });
+      await fs.writeFile(path.join(vault, dir, "!Project Dashboard.md"), "# x\n");
+    }
+    expect((await names()).sort()).toEqual([".dotfiles", ".old", "alpha"]);
+  });
+
+  it("listProjects shows projects that have only a README or a board, archived ones too", async () => {
+    for (const [dir, file] of [["readme", "README.md"], ["board", "Board.md"], ["alpha/kid", "Board.md"], ["plain", "note.md"]]) {
+      await fs.mkdir(path.join(vault, dir), { recursive: true });
+      await fs.writeFile(path.join(vault, dir, file), "# x\n");
+    }
+    const list = async () => parse(await listProjects(vault, { includeArchived: true })).projects;
+    const before = await list();
+    expect(before.map((p: any) => p.name).sort()).toEqual(["alpha", "board", "readme"]);
+    expect(before.find((p: any) => p.name === "alpha").subprojects.map((p: any) => p.name)).toEqual(["kid"]);
+    await archiveProject(vault, { project: "readme" });
+    expect((await list()).find((p: any) => p.name === "readme")).toMatchObject({ archived: true, status: "Archived" });
+  });
+
   it("archive and restore work without a dashboard", async () => {
     await fs.rm(path.join(vault, "alpha", "!Project Dashboard.md"));
     await archiveProject(vault, { project: "alpha" });
@@ -871,6 +906,54 @@ describe("bugs", () => {
     expect(await snapshot(vault)).toEqual(before);
   });
 
+  it("the status of a bug is its status line, not a line quoted in the text", async () => {
+    await addBug(vault, { project: "alpha", title: "Shut", description: "quote: **Status:** Open" });
+    await addBug(vault, { project: "alpha", title: "Live", description: "quote: **Status:** Closed" });
+    await closeBug(vault, { project: "alpha", title: "Shut" });
+    await expect(closeBug(vault, { project: "alpha", title: "Shut" })).rejects.toThrow(/no open status/);
+    const note = await fs.readFile(path.join(vault, "alpha", "BUG - Shut.md"), "utf-8");
+    expect(note).toMatch(/^- \*\*Status:\*\* Closed\n- \*\*Resolved:\*\* [\d-]+$/m);
+    expect(note).toContain("quote: **Status:** Open");
+
+    const { bugs } = parse(await getProject(vault, { name: "alpha" }));
+    expect(bugs.map((b: any) => [b.title, b.status]).sort()).toEqual([["Live", "Open"], ["Shut", "Closed"]]);
+    expect(parse(await listProjects(vault, {})).projects[0].bugs).toBe(1);
+    expect(JSON.stringify(parse(await getResumeContext(vault, { project: "alpha" })))).toContain("Live");
+  });
+
+  it.each([
+    ["a quote in a sentence above it", "Parent says **Status:** Open since May.\n- **Status:** Closed", "Closed"],
+    ["the old status in the same line", "- **Status:** Closed (was **Status:** Open)", "Closed"],
+    ["a quoted note above it", "> **Status:** Open\n- **Status:** Closed", "Closed"],
+    ["a log line above it", "Status: Closed\n- **Status:** Open", "Open"],
+    ["a line changed by hand", "**Priority:** high | **Status:** Closed", "Closed"],
+    ["a numbered list", "1. **Status:** Closed", "Closed"],
+  ])("bug status: %s", async (_, text, status) => {
+    await fs.writeFile(path.join(vault, "alpha", "BUG - X.md"), `# X\n${text}\n`);
+    expect(parse(await getProject(vault, { name: "alpha" })).bugs[0].status).toBe(status);
+    expect(parse(await listProjects(vault, {})).projects[0].bugs).toBe(status === "Open" ? 1 : 0);
+  });
+
+  it("closeBug changes the status line only, and nothing when there is none", async () => {
+    const file = path.join(vault, "alpha", "BUG - X.md");
+    await fs.writeFile(file, "# X\nupstream - **Status:** Open\n- **Status:** Open (since May)\n");
+    await closeBug(vault, { project: "alpha", title: "X" });
+    expect(await fs.readFile(file, "utf-8"))
+      .toMatch(/^# X\nupstream - \*\*Status:\*\* Open\n- \*\*Status:\*\* Closed \(since May\)\n- \*\*Resolved:\*\* [\d-]+\n$/);
+    await fs.writeFile(file, "# X\n**Priority:** high | **Status:** Open | x\n");
+    await closeBug(vault, { project: "alpha", title: "X" });
+    expect(await fs.readFile(file, "utf-8")).toMatch(/^# X\n\*\*Priority:\*\* high \| \*\*Status:\*\* Closed \| x\n- \*\*Resolved/);
+    await fs.writeFile(file, "# X\n- **Status:** Closed (was **Status:** Open)\n");
+    await expect(closeBug(vault, { project: "alpha", title: "X" })).rejects.toThrow(/no open status/);
+  });
+
+  it("closeBug keeps the resolution when the note has no Next Steps", async () => {
+    await fs.writeFile(path.join(vault, "alpha", "BUG - Bare.md"), "# Bare\n**Status:** Open\n");
+    await closeBug(vault, { project: "alpha", title: "Bare", resolution: "fixed $& it" });
+    expect(await fs.readFile(path.join(vault, "alpha", "BUG - Bare.md"), "utf-8"))
+      .toMatch(/^# Bare\n\*\*Status:\*\* Closed\n- \*\*Resolved:\*\* [\d-]+\n\n## Resolution\nfixed \$& it\n$/);
+  });
+
   it("closeBug without a title does not close the only bug", async () => {
     await addBug(vault, { project: "alpha", title: "Only", description: "d" });
     await expect(closeBug(vault, { project: "alpha", title: "" })).rejects.toThrow(/title/i);
@@ -954,6 +1037,35 @@ describe("decisions", () => {
     await closeDecision(vault, { project: "alpha", id: 1, reason: "obsolete" });
     const got = parse(await getDecision(vault, { project: "alpha", id: 1 }));
     expect(got.status).toBe("Closed");
+  });
+
+  it("closeDecision and supersedeDecision read the status from the properties, not from the text", async () => {
+    await addDecision(vault, { project: "alpha", title: "Quoted", context: "it was\nstatus: Active", decision: "d" });
+    const dir = path.join(vault, "alpha", "Decisions");
+    const name = (await fs.readdir(dir)).find(f => f.includes("Quoted"))!;
+    const id = Number(name.match(/^DEC-(\d+)/)![1]);
+    const file = path.join(dir, name);
+    await fs.writeFile(file, (await fs.readFile(file, "utf-8")).replace("status: Active", 'status:  "Active"'));
+    await closeDecision(vault, { project: "alpha", id });
+    expect(parse(await getDecision(vault, { project: "alpha", id })).status).toBe("Closed");
+    const closed = await fs.readFile(file, "utf-8");
+    expect(closed).toContain("it was\nstatus: Active");
+    await expect(closeDecision(vault, { project: "alpha", id })).rejects.toThrow(/not active/);
+    await supersedeDecision(vault, { project: "alpha", id, newTitle: "N", newContext: "c", newDecision: "d", newConsequences: "q" });
+    expect(await fs.readFile(file, "utf-8")).toContain("it was\nstatus: Active");
+  });
+
+  it("closeDecision keeps the reason without a Consequences section and refuses a decision that is not active", async () => {
+    await addDecision(vault, { project: "alpha", title: "Bare", context: "c", decision: "d" });
+    const dir = path.join(vault, "alpha", "Decisions");
+    const file = path.join(dir, (await fs.readdir(dir)).find(f => f.includes("Bare"))!);
+    await fs.writeFile(file, "---\nstatus: Active\n---\n\n## Context\nc\n");
+    const id = Number(path.basename(file).match(/^DEC-(\d+)/)![1]);
+    await closeDecision(vault, { project: "alpha", id, reason: "obsolete" });
+    const closed = await fs.readFile(file, "utf-8");
+    expect(closed).toBe("---\nstatus: Closed\n---\n\n## Context\nc\n\n## Close Reason\nobsolete\n");
+    await expect(closeDecision(vault, { project: "alpha", id, reason: "again" })).rejects.toThrow(/not active/);
+    expect(await fs.readFile(file, "utf-8")).toBe(closed);
   });
 
   it("supersedeDecision closes old and links both ways", async () => {

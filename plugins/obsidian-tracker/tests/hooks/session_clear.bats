@@ -141,6 +141,42 @@ teardown() {
   [ -z "$(find "$VAULT_DIR" -name 'Session - *')" ]
 }
 
+@test "/clear does not end the tracking of another session, but ends its own" {
+  setup_vault_project "test-project"
+  create_tracking_file "test-project"
+  set_owner 1
+  result=$(hook_input "$TEST_DIR" | CLAUDE_PID=$$ "$HOOKS_DIR/session-clear.sh")
+  [ "$result" = "{}" ]
+  [ -f "$TRACKING_FILE" ]
+  [ -z "$(find "$VAULT_DIR" -name 'Session - *')" ]
+
+  hook_input "$TEST_DIR" | CLAUDE_PID=1 "$HOOKS_DIR/session-clear.sh" >/dev/null
+  [ ! -f "$TRACKING_FILE" ]
+  [ -n "$(find "$VAULT_DIR" -name 'Session - *')" ]
+}
+
+@test "vault path with ~ and the duration of the session" {
+  mkdir -p "$HOME/notes/test-project"
+  touch "$HOME/notes/test-project/Board.md"
+  echo '{"vaultPath":"~/notes"}' > "$CONFIG_FILE"
+  create_tracking_file "test-project" "goal" "$(jq -nr 'now - 3900 | todate')"
+  hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh" >/dev/null
+  grep -q "UTC (1h 5m)" "$HOME/notes/test-project/Sessions/Session - "*.md
+}
+
+@test "a home folder with special characters" {
+  HOME="$HOME/a&b|c"
+  mkdir -p "$HOME/.config/obsidian-tracker"
+  for project in tilde variable; do
+    mkdir -p "$HOME/notes/$project"
+    [ "$project" = tilde ] && vault='~/notes' || vault='$HOME/notes'
+    jq -n --arg v "$vault" '{vaultPath: $v}' > "$HOME/.config/obsidian-tracker/config.json"
+    create_tracking_file "$project"
+    hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh" >/dev/null
+    [ ! -f "$TRACKING_FILE" ] || return 1
+  done
+}
+
 @test "empty project → returns {}" {
   echo '{"project":"","goal":"x","actions":[],"startedAt":"2026-01-01T00:00:00Z"}' > "$TRACKING_FILE"
   result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh")

@@ -41,8 +41,9 @@ else
   ACTION="✏️ $FILENAME"
 fi
 
-# Atomic update
-jq --arg a "$ACTION" '.actions += [$a]' "$TRACKING_FILE" > "${TRACKING_FILE}.tmp" 2>/dev/null \
-  && mv "${TRACKING_FILE}.tmp" "$TRACKING_FILE" 2>/dev/null
+# Atomic update. Hooks run at the same time: with one name for all they would empty the file.
+TMP="${TRACKING_FILE}.$$.tmp"
+jq --arg a "$ACTION" '.actions += [$a]' "$TRACKING_FILE" > "$TMP" 2>/dev/null \
+  && mv "$TMP" "$TRACKING_FILE" 2>/dev/null || rm -f "$TMP"
 
 echo '{}'

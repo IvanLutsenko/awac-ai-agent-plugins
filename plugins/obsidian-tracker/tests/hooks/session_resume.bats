@@ -38,6 +38,51 @@ teardown() { teardown_tracking_dir; }
   [[ "$msg" != *" — "* ]]
 }
 
+@test "a resumed session becomes the owner, but not of a file of a running session" {
+  sleep 0 & finished=$!
+  wait "$finished"
+  create_tracking_file "proj" "goal" "$(jq -nr 'now - 600 | todate')"
+  set_owner "$finished"
+  hook_input "$TEST_DIR" | CLAUDE_PID=$$ "$HOOKS_DIR/session-resume.sh" >/dev/null
+  [ "$(jq .pid "$TRACKING_FILE")" = "$$" ]
+  [ "$(CLAUDE_PID=1 "$HOOKS_DIR/tracking-owner.sh" "$TRACKING_FILE")" = "other" ]
+
+  create_tracking_file "proj" "goal"
+  set_owner 1
+  hook_input "$TEST_DIR" | CLAUDE_PID=$$ "$HOOKS_DIR/session-resume.sh" >/dev/null
+  [ "$(jq .pid "$TRACKING_FILE")" = "1" ]
+}
+
+@test "a resumed session that got the same pid number is the owner again" {
+  create_tracking_file "proj"
+  set_owner $$ "$(jq -nr 'now - 86400 | todate')" # this process is younger
+  [ "$(CLAUDE_PID=1 "$HOOKS_DIR/tracking-owner.sh" "$TRACKING_FILE")" = "gone" ]
+  hook_input "$TEST_DIR" | CLAUDE_PID=$$ "$HOOKS_DIR/session-resume.sh" >/dev/null
+  [ "$(CLAUDE_PID=1 "$HOOKS_DIR/tracking-owner.sh" "$TRACKING_FILE")" = "other" ]
+}
+
+@test "compaction does not write to the record of its own session" {
+  create_tracking_file "proj"
+  set_owner $$
+  before=$(ls -i "$TRACKING_FILE")
+  hook_input "$TEST_DIR" | CLAUDE_PID=$$ "$HOOKS_DIR/session-resume.sh" >/dev/null
+  [ "$(ls -i "$TRACKING_FILE")" = "$before" ]
+}
+
+@test "a running owner is seen without a readable date and without ps" {
+  for date in '"2026-01-01T00:00:00+00:00"' '""' null 5; do
+    echo "{\"project\":\"p\",\"actions\":[],\"startedAt\":$date,\"pid\":$$}" > "$TRACKING_FILE"
+    [ "$(CLAUDE_PID=1 "$HOOKS_DIR/tracking-owner.sh" "$TRACKING_FILE")" = "other" ] || return 1
+  done
+  mkdir "$TEST_DIR/bin"
+  ln -s "$(command -v jq)" "$(command -v awk)" "$TEST_DIR/bin/"
+  [ "$(PATH="$TEST_DIR/bin" CLAUDE_PID=1 "$HOOKS_DIR/tracking-owner.sh" "$TRACKING_FILE")" = "other" ]
+  sleep 0 & finished=$!
+  wait "$finished"
+  set_owner "$finished"
+  [ "$(PATH="$TEST_DIR/bin" CLAUDE_PID=1 "$HOOKS_DIR/tracking-owner.sh" "$TRACKING_FILE")" = "gone" ]
+}
+
 @test "no hookSpecificOutput" {
   create_tracking_file
   result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-resume.sh")

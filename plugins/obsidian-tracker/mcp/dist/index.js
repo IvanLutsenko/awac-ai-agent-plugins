@@ -9,10 +9,10 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, } from "@modelcontextprotocol/sdk/types.js";
 import fs from "fs/promises";
-import { CONFIG_FILE, loadConfig, saveConfig, getVaultPath, validateVaultPath, requireVault, } from "./helpers.js";
+import { CONFIG_FILE, loadConfig, saveConfig, getVaultPath, validateVaultPath, fullVaultPath, requireVault, } from "./helpers.js";
 import { handlers } from "./handlers.js";
 // --- Server ---
-const server = new Server({ name: "obsidian-tracker", version: "4.5.11" }, { capabilities: { tools: {} } });
+const server = new Server({ name: "obsidian-tracker", version: "4.5.12" }, { capabilities: { tools: {} } });
 server.setRequestHandler(ListToolsRequestSchema, async () => {
     return {
         tools: [
@@ -397,7 +397,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             case "initVault": {
                 if (!args)
                     throw new Error("Missing arguments");
-                const vaultPath = args.vaultPath;
+                const vaultPath = fullVaultPath(args.vaultPath);
                 const isValid = await validateVaultPath(vaultPath);
                 if (!isValid) {
                     try {

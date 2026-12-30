@@ -10,7 +10,7 @@ SCRIPTS_DIR="${PLUGIN_ROOT}/scripts"
 # MCP servers re-read that file on every call — tests must never see the real one.
 export HOME="${BATS_TEST_TMPDIR:-$(mktemp -d)}/home"
 mkdir -p "$HOME"
-unset OBSIDIAN_VAULT
+unset OBSIDIAN_VAULT CLAUDE_PID
 
 setup_tracking_dir() {
   TEST_DIR="$(mktemp -d)"
@@ -57,6 +57,14 @@ create_tracking_file() {
   "startedAt": "$started_at"
 }
 EOF
+}
+
+# Give the tracking file an owner: the pid start-tracking.sh takes from CLAUDE_PID.
+# $2: since when, now by default. A process younger than that is not the owner.
+set_owner() {
+  jq --argjson pid "$1" --arg since "${2:-$(jq -nr 'now | todate')}" '.pid = $pid | .pidSince = $since' \
+    "$TRACKING_FILE" > "$TRACKING_FILE.new"
+  mv "$TRACKING_FILE.new" "$TRACKING_FILE"
 }
 
 # Create a tracking file with pre-existing actions

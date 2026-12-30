@@ -79,3 +79,12 @@ teardown() { teardown_tracking_dir; }
   # Should NOT contain the full path
   [[ "$action" != *"/very/deep"* ]]
 }
+
+@test "hooks that write at the same time do not share a temporary file" {
+  create_tracking_file
+  mkdir "$TRACKING_FILE.tmp" # the name all hooks used: one emptied it while another moved it into place
+  tool_input_edit "$TEST_DIR" "/x/one.kt" | "$HOOKS_DIR/track-action.sh" >/dev/null
+  tool_input_bash "$TEST_DIR" "git commit -m x" "[main abc1234] x" | "$HOOKS_DIR/track-commit.sh" >/dev/null
+  [ "$(jq '.actions | length' "$TRACKING_FILE")" -eq 2 ]
+  [ -z "$(ls "$TRACKING_FILE.tmp")" ]
+}

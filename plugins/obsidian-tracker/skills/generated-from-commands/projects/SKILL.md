@@ -89,7 +89,7 @@ mcp__plugin_obsidian_tracker_obsidian__getConfig
    - Quick commands: `/project-bug {name}`, `/session-log {name}`
 
    **Auto-start tracking:**
-   После вывода информации о проекте, автоматически запусти трекинг:
+   После вывода информации о проекте, автоматически запусти трекинг. Уже активный трекинг скрипт не меняет:
    ```bash
    <this skill directory>/scripts/start-tracking.sh "{project-name}"
    ```

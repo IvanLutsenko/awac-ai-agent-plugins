@@ -26,18 +26,20 @@ export async function saveConfig(config) {
     await fs.mkdir(CONFIG_DIR, { recursive: true });
     await fs.writeFile(CONFIG_FILE, JSON.stringify(config, null, 2));
 }
+/** The shell does this for a command line, nobody does it for a path in a tool call or a config. */
+export function expandHome(p) {
+    return p.replace(/^~(?=\/|$)/, () => os.homedir()).replace(/\$HOME/g, () => os.homedir());
+}
+/** A relative path would be a folder of the server process, inside the installed plugin. */
+export function fullVaultPath(given) {
+    const vaultPath = expandHome(typeof given === "string" ? given : "");
+    if (!path.isAbsolute(vaultPath))
+        throw new Error(`vaultPath must be a full path or start with "~/", nothing was changed: "${given ?? ""}"`);
+    return path.resolve(vaultPath);
+}
 export async function getVaultPath() {
-    const config = await loadConfig();
-    if (config.vaultPath)
-        return config.vaultPath;
-    if (process.env.OBSIDIAN_VAULT) {
-        let envPath = process.env.OBSIDIAN_VAULT;
-        if (envPath.includes("$HOME")) {
-            envPath = envPath.replace(/\$HOME/g, os.homedir());
-        }
-        return envPath;
-    }
-    return null;
+    const vaultPath = (await loadConfig()).vaultPath || process.env.OBSIDIAN_VAULT;
+    return vaultPath ? expandHome(vaultPath) : null;
 }
 export async function validateVaultPath(vaultPath) {
     try {

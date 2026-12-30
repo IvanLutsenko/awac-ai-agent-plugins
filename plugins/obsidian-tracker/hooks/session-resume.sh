@@ -12,6 +12,8 @@ if [ ! -f "$TRACKING_FILE" ]; then
   exit 0
 fi
 
+"$(dirname "$0")/take-tracking.sh" "$TRACKING_FILE"
+
 PROJECT=$(jq -r '.project // "unknown"' "$TRACKING_FILE" 2>/dev/null)
 GOAL=$(jq -r '.goal // ""' "$TRACKING_FILE" 2>/dev/null)
 

@@ -13,6 +13,12 @@ if [ ! -f "$TRACKING_FILE" ]; then
   exit 0
 fi
 
+# /clear in this session must not end the tracking of another one in the same folder
+if [ "$("$(dirname "$0")/tracking-owner.sh" "$TRACKING_FILE")" = "other" ]; then
+  echo '{}'
+  exit 0
+fi
+
 # --- Read tracking data ---
 PROJECT=$(jq -r '.project // ""' "$TRACKING_FILE")
 GOAL=$(jq -r '.goal // ""' "$TRACKING_FILE")
@@ -32,7 +38,8 @@ fi
 if [ -z "$VAULT" ]; then
   VAULT="${OBSIDIAN_VAULT:-$HOME/Documents/ObsidianVault/Projects}"
 fi
-VAULT=$(echo "$VAULT" | sed "s|\\\$HOME|$HOME|g")
+VAULT=${VAULT//\$HOME/"$HOME"}
+case "$VAULT" in "~" | "~/"*) VAULT="$HOME${VAULT#\~}" ;; esac
 
 # Every exit below keeps the tracking file: it is the only copy of an unsaved session.
 VAULT=$(cd "$VAULT" 2>/dev/null && pwd)
@@ -78,7 +85,7 @@ fi
 # Calculate duration
 DURATION="unknown"
 if [ -n "$STARTED_AT" ]; then
-  START_EPOCH=$(date -j -u -f "%Y-%m-%dT%H:%M:%SZ" "$STARTED_AT" +%s 2>/dev/null || echo "")
+  START_EPOCH=$(jq -r '.startedAt | sub("\\..*"; "Z") | fromdateiso8601' "$TRACKING_FILE" 2>/dev/null || echo "")
   if [ -n "$START_EPOCH" ]; then
     NOW_EPOCH=$(date +%s)
     DURATION_MINS=$(( (NOW_EPOCH - START_EPOCH) / 60 ))

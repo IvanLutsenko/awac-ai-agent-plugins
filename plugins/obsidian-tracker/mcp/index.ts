@@ -14,7 +14,6 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import fs from "fs/promises";
-import path from "path";
 
 import {
   CONFIG_FILE,
@@ -22,6 +21,7 @@ import {
   saveConfig,
   getVaultPath,
   validateVaultPath,
+  fullVaultPath,
   requireVault,
 } from "./helpers.js";
 import { handlers } from "./handlers.js";
@@ -29,7 +29,7 @@ import { handlers } from "./handlers.js";
 // --- Server ---
 
 const server = new Server(
-  { name: "obsidian-tracker", version: "4.5.11" },
+  { name: "obsidian-tracker", version: "4.5.12" },
   { capabilities: { tools: {} } }
 );
 
@@ -419,7 +419,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     switch (name) {
       case "initVault": {
         if (!args) throw new Error("Missing arguments");
-        const vaultPath = args.vaultPath as string;
+        const vaultPath = fullVaultPath(args.vaultPath);
 
         const isValid = await validateVaultPath(vaultPath);
         if (!isValid) {
