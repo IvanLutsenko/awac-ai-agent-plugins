@@ -46,6 +46,7 @@ Not counted, by construction:
   - a reaction the poster put on their own thread.
 """
 import argparse, importlib.util, json, re, sys
+import functools
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -71,7 +72,7 @@ def parse_marker(body):
     return dict(kv.split("=", 1) for kv in found.group(1).split())
 
 
-def thread(pr, body, created, poster, resolved, reactions, merged=False, replies=0, url=""):
+def thread(pr, body, created, poster, resolved, reactions, merged=False, replies=0, url="", outcome="unknown"):
     """One counted thread, or None. `reactions` is [(name, login)]; the poster's own are dropped."""
     fields = parse_marker(body)
     if fields is None:
@@ -89,12 +90,51 @@ def thread(pr, body, created, poster, resolved, reactions, merged=False, replies
             "class": fields.get("class", "unclassified"),
             "up": others.count("up"), "down": others.count("down"),
             "reacted": len(others), "merged": bool(merged), "replies": replies, "url": url,
-            "merged_at": merged if isinstance(merged, str) else None}
+            "merged_at": merged if isinstance(merged, str) else None, "outcome": outcome}
 
 
 RECORD = ("repo", "pr", "url", "created", "merged_at", "source", "severity", "class", "resolved", "up", "down",
-          "reacted", "replies", "merged")  # no poster: the report is about agents, not people
+          "reacted", "replies", "merged", "outcome")  # no poster: the report is about agents, not people
 EVER = datetime.min.replace(tzinfo=timezone.utc)
+
+
+KEY = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]+)-\d+(?!\d)")  # `PROJ-10_login` holds PROJ-10: no \b after it
+SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
+# ponytail: names shaped like an issue key that are not one; add the next when it shows up in a report
+NOT_KEYS = {"UTF", "SHA", "ISO", "RFC", "CVE", "CWE", "AES", "RSA", "TLS", "SSL", "HTTP", "ES", "HS", "RS", "PEP",
+            "JSR", "JEP", "API", "MR", "PR"}
+
+
+def keys(text):
+    return {m.group(0) for m in KEY.finditer(text or "") if m.group(1) not in NOT_KEYS}
+
+
+def outcome(moved, finding, answers, own, commits, created=None):
+    """What became of a finding, read off the forge. Signs, not proof: nobody reads the replies.
+    `fixed`   the code changed: the forge no longer finds the commented line at head (`moved`), or a reply
+              names a commit of this PR/MR that was made after the thread (`created`) and is not one the
+              finding itself named;
+    `ticket`  a reply names an issue key (PROJ-123) that is neither the PR/MR's own (`own`: its title, branch
+              and description) nor already in the finding;
+    `none`    neither;
+    `unknown` neither, and the thread sits on no line (`moved` is None): half of the evidence is missing.
+    `answers` are the replies of people other than the poster. `commits` is a function returning
+    [(sha, time)]: the list costs a request, asked for only when a reply holds something hex.
+    It errs both ways. Too few: a fix on another line that nobody named a commit for, a named commit that
+    a later rebase replaced. Too many: a line that moved or changed for another reason, a reply that names
+    a new commit or a foreign key while refusing ("still broken in abc1234", "same as PROJ-55").
+    Issues referred to as a bare `#12` are not read as tickets."""
+    if moved:
+        return "fixed"
+    old = SHA.findall(finding or "")
+    named = {h for a in answers for h in SHA.findall(a or "")}
+    if named and any(sha.startswith(h) for sha, when in commits() for h in named
+                     if (created is None or when >= created) and not any(sha.startswith(o) for o in old)):
+        return "fixed"
+    known = keys(own) | keys(finding)
+    if any(keys(a) - known for a in answers):
+        return "ticket"
+    return "unknown" if moved is None else "none"
 
 
 def merged_since(pr, since):
@@ -110,7 +150,11 @@ def aggregate(threads, repos=False):
                 "rejected": sum(t["down"] > t["up"] for t in items),
                 "ignored": sum(t["merged"] and not (t["resolved"] or t["replies"] or t["reacted"])
                                for t in items),
-                "unrated": sum(not (t["up"] or t["down"]) for t in items)}
+                "unrated": sum(not (t["up"] or t["down"]) for t in items),
+                # what the finding led to, see outcome(); `outcome_unknown` is no part of a share
+                "fixed": sum(t["outcome"] == "fixed" for t in items),
+                "ticketed": sum(t["outcome"] == "ticket" for t in items),
+                "outcome_unknown": sum(t["outcome"] == "unknown" for t in items)}
 
     def by(key):
         return {k: row([t for t in threads if t[key] == k]) for k in sorted({t[key] for t in threads})}
@@ -131,7 +175,8 @@ def aggregate(threads, repos=False):
 
 GH_THREADS = """query($owner:String!,$name:String!,$n:Int!,$after:String){repository(owner:$owner,name:$name){
 pullRequest(number:$n){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor}
-nodes{isResolved comments(first:1){totalCount nodes{body createdAt url author{login}
+nodes{isResolved isOutdated answers:comments(first:50){nodes{body author{login}}}
+comments(first:1){totalCount nodes{body createdAt url author{login}
 reactions(first:100){pageInfo{hasNextPage} nodes{content user{login}}}}}}}}}}"""
 GH_NAMES = {"THUMBS_UP": "up", "THUMBS_DOWN": "down"}
 GL_NAMES = {"thumbsup": "up", "thumbsdown": "down"}
@@ -156,6 +201,9 @@ def github_threads(repo, since, unread, merged=False):
 
 def github_pr_threads(owner, name, pr, since):
     out, after = [], None
+    commits = functools.cache(lambda: [(c["sha"], sweep.ts(c["commit"]["committer"]["date"])) for c in sweep.gh_pages(
+        f"repos/{owner}/{name}/pulls/{pr['number']}/commits?per_page=100")])
+    own = f"{pr.get('title')} {(pr.get('head') or {}).get('ref')} {pr.get('body')}"
     while True:
         args = ["api", "graphql", "-f", f"query={GH_THREADS}", "-f", f"owner={owner}", "-f", f"name={name}",
                 "-F", f"n={pr['number']}"] + (["-f", f"after={after}"] if after else [])
@@ -171,7 +219,12 @@ def github_pr_threads(owner, name, pr, since):
                              for r in c["reactions"]["nodes"]]
                 out.append((pr["number"], c["body"], c["createdAt"], (c["author"] or {}).get("login"),
                             node["isResolved"], reactions, pr.get("merged_at"),
-                            node["comments"].get("totalCount", 1) - 1, c.get("url", "")))
+                            node["comments"].get("totalCount", 1) - 1, c.get("url", ""),
+                            # ponytail: the first 50 comments of a thread; `answers` starts with the finding itself
+                            outcome(bool(node.get("isOutdated")), c["body"],
+                                    [a.get("body") for a in (node.get("answers") or {}).get("nodes", [])[1:]
+                                     if (a.get("author") or {}).get("login") != (c["author"] or {}).get("login")],
+                                    own, commits, sweep.ts(c["createdAt"]))))
         if not page["pageInfo"]["hasNextPage"]:
             return out
         after = page["pageInfo"]["endCursor"]
@@ -208,6 +261,9 @@ def gitlab_group_threads(group, since, unread, merged=False):
 
 def gitlab_mr_threads(proj, mr, since, name=None):
     out = []
+    commits = functools.cache(lambda: [(c["id"], sweep.ts(c["created_at"])) for c in sweep.glab_pages(
+        f"projects/{proj}/merge_requests/{mr['iid']}/commits")])
+    own = f"{mr.get('title')} {mr.get('source_branch')} {mr.get('description')}"
     for d in sweep.glab_pages(f"projects/{proj}/merge_requests/{mr['iid']}/discussions"):
         n = (d.get("notes") or [None])[0]
         if n is None or parse_marker(n.get("body")) is None or sweep.ts(n["created_at"]) < since:
@@ -217,11 +273,18 @@ def gitlab_mr_threads(proj, mr, since, name=None):
         reactions = [(GL_NAMES.get(re.sub(r"_tone\d$", "", e["name"])), (e.get("user") or {}).get("username"))
                      for e in emoji]
         poster = (n.get("author") or {}).get("username")
+        # GitLab carries a thread to the new head while its line is unchanged, and leaves it behind once it is not
+        at = (n.get("position") or {}).get("head_sha")
+        moved = at != mr["sha"] if at and mr.get("sha") else None
         # a reply from the poster (a second finding added to the thread, a ping) is not an answer
         replies = sum(not x.get("system") and (x.get("author") or {}).get("username") != poster for x in d["notes"][1:])
         out.append((name or mr["iid"], n["body"], n["created_at"], poster,
                     n.get("resolved"), reactions, mr.get("merged_at") or mr.get("state") == "merged", replies,
-                    f"{mr.get('web_url', '')}#note_{n['id']}"))
+                    f"{mr.get('web_url', '')}#note_{n['id']}",
+                    outcome(moved, n["body"],
+                            [x.get("body") for x in d["notes"][1:]
+                             if not x.get("system") and (x.get("author") or {}).get("username") != poster],
+                            own, commits, sweep.ts(n["created_at"]))))
     return out
 
 
@@ -266,7 +329,8 @@ def render(stats, since):
         # a share of fewer than SHARE_FROM threads reads as a result and is one or two people's clicks
         share = f" ({round(100 * r['resolved'] / r['threads'])}%)" if r["threads"] >= SHARE_FROM else ""
         return (f"  {label:<24} {r['threads']:>4} threads   resolved {r['resolved']:>3}{share:<7}   useful {r['useful']:>3}   "
-                f"rejected {r['rejected']:>3}   ignored {r['ignored']:>3}   unrated {r['unrated']:>3}")
+                f"rejected {r['rejected']:>3}   ignored {r['ignored']:>3}   unrated {r['unrated']:>3}   "
+                f"fixed {r['fixed']:>3}   ticket {r['ticketed']:>3}")
 
     lines.append(line("total", t))
     for title, key in (("By source:", "by_source"), ("By severity:", "by_severity"), ("By class:", "by_class"),

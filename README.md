@@ -141,7 +141,7 @@ Multi-agent code review with CodeRabbit CLI integration. 5 specialized agents �
 /review-stats --since 2026-01-01           # Posted threads: how many, resolved, 👍 / 👎, by source agent
 ```
 
-**Status:** ✅ Production Ready | **Version:** 1.29.0
+**Status:** ✅ Production Ready | **Version:** 1.30.0
 
 **What's New in 1.28:**
 - `status: on` (user config, off by default): `/review` and `/rereview` set your review status — request changes while a thread of yours is open, approve when none is and the review is clean and complete.
@@ -505,6 +505,9 @@ Nyan Cat and a rainbow across the whole terminal width over Claude Code's turn s
 
 
 ## Contributing
+
+A bug, a wrong finding or a missing feature: open an [issue](https://github.com/IvanLutsenko/awac-ai-agent-plugins/issues). Pull requests are welcome;
+a small fix needs no issue first.
 
 For working on the plugins in a clone of this repo; installing them needs
 none of this. Enable the repo's git hooks once after cloning:

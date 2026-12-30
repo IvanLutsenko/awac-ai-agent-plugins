@@ -210,7 +210,7 @@ class CollectTest(unittest.TestCase):
         return result, asked
 
     def test_github_query_asks_for_what_the_collector_reads(self):
-        for piece in ("isResolved", "comments(first:1)", "totalCount", "body", "createdAt", " url ", "author{login}",
+        for piece in ("isResolved", "isOutdated", "answers:comments(first:50){nodes{body author{login}}}", "comments(first:1)", "totalCount", "body", "createdAt", " url ", "author{login}",
                       "pageInfo{hasNextPage}", "content user{login}"):
             self.assertIn(piece, stats.GH_THREADS)
 
@@ -229,7 +229,8 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(asked, [("7", None), ("7", "CUR")])  # PR 7 once though listed twice; stale PR 8 never
         # a: one up and one down from others is a tie; b: rejected; c: own thumb only, merged, untouched
         # -> ignored; d: a reply is an answer, not ignored
-        self.assertEqual(s["total"], {"threads": 4, "resolved": 1, "useful": 0, "rejected": 1, "ignored": 1, "unrated": 2})
+        self.assertEqual(s["total"], {"threads": 4, "resolved": 1, "useful": 0, "rejected": 1, "ignored": 1, "unrated": 2,
+                                      "fixed": 0, "ticketed": 0, "outcome_unknown": 0})
         self.assertEqual(s["rejected_threads"],
                          [{"pr": 7, "source": "codex", "severity": "finding", "class": "unclassified", "url": "https://gh/b"}])
         self.assertEqual([r["url"] for r in s["open_after_merge"]], ["https://gh/b", "https://gh/c", "https://gh/d"])
@@ -307,7 +308,8 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(unread, [{"pr": 6, "error": "glab api ... failed (1): 500"}])  # MR 5 is still counted
         # 11: resolved, a tie of thumbs. 14: only a system note -> ignored. 15: a person answered -> not ignored.
         # 16: only the poster's own ping -> ignored.
-        self.assertEqual(s["total"], {"threads": 4, "resolved": 1, "useful": 0, "rejected": 0, "ignored": 2, "unrated": 3})
+        self.assertEqual(s["total"], {"threads": 4, "resolved": 1, "useful": 0, "rejected": 0, "ignored": 2, "unrated": 3,
+                                      "fixed": 0, "ticketed": 0, "outcome_unknown": 4})  # no thread sits on a line
         self.assertEqual([r["url"] for r in s["open_after_merge"]],
                          [f"https://gl/g/p/-/merge_requests/5#note_{n}" for n in (14, 15, 16)])
         self.assertEqual(sum("/5/discussions" in p for p in asked), 1)  # MR 5 once though listed twice
@@ -317,6 +319,122 @@ class CollectTest(unittest.TestCase):
         self.assertIn("updated_after=2026-03-01", asked[0])
         with patch.object(stats.sweep, "glab_pages", side_effect=lambda p: [{"iid": 5, "state": "opened"}] if "?" in p else glab_pages(p)):
             self.assertEqual(stats.aggregate(stats.collect("gitlab", "g/p", SINCE))["total"]["ignored"], 0)  # not merged: still waiting
+
+
+class OutcomeTest(unittest.TestCase):
+    """What became of a finding: the rule itself, then the fields each forge feeds it."""
+
+    def never(self):
+        self.fail("the commit list costs a request: asked for only when a reply holds something hex")
+
+    def test_changed_line_or_a_named_commit_of_this_pr_is_a_fix(self):
+        before, after = stats.sweep.ts("2026-03-01T00:00:00Z"), stats.sweep.ts("2026-03-03T00:00:00Z")
+        created = stats.sweep.ts("2026-03-02T00:00:00Z")
+        commits = lambda: [("81f8efb2aa00", after), ("0bcd59bb1122", after), ("01d01d01d01d", before)]
+        self.assertEqual(stats.outcome(True, "finding", [], "", self.never), "fixed")
+        self.assertEqual(stats.outcome(False, "finding", ["Fixed in `81f8efb2`: the code is kept"], "", commits), "fixed")
+        self.assertEqual(stats.outcome(None, "finding", ["see 0bcd59bb1122"], "", commits), "fixed")
+        # hex that is no commit of this PR: an amount, a colour, another branch's commit
+        self.assertEqual(stats.outcome(False, "finding", ["the sum is 1234567, colour ff112233, see abcdef0"], "", commits),
+                         "none")
+        self.assertEqual(stats.outcome(False, "finding", ["by design", None], "", self.never), "none")
+        # a commit older than the thread fixed nothing in it; one the finding named is the subject, not the fix
+        self.assertEqual(stats.outcome(False, "finding", ["done on purpose in 01d01d01"], "", commits, created), "none")
+        self.assertEqual(stats.outcome(False, "finding", ["Fixed in 81f8efb2"], "", commits, created), "fixed")
+        self.assertEqual(stats.outcome(False, "broken since 81f8efb2aa", ["81f8efb2 is fine"], "", commits, created), "none")
+
+    def test_new_issue_key_in_a_reply_is_a_ticket_and_known_keys_are_not(self):
+        own = "feat: [PROJ-10] first step feature/PROJ-10-part-1 Depends on PROJ-9"
+        self.assertEqual(stats.outcome(False, "finding", ["Out of scope, filed PROJ-123"], own, self.never), "ticket")
+        self.assertEqual(stats.outcome(None, "finding", ["filed PROJ-123"], own, self.never), "ticket")
+        for known in ("part of PROJ-10 anyway", "PROJ-9 covers it"):  # title, branch, description
+            self.assertEqual(stats.outcome(False, "finding", [known], own, self.never), "none")
+        # the finding itself named the key: repeating it in the answer moves nothing anywhere
+        self.assertEqual(stats.outcome(False, "clashes with PROJ-77", ["PROJ-77 is not merged yet"], own, self.never), "none")
+        self.assertEqual(stats.outcome(False, "finding", ["the file is UTF-8, hash is SHA-256, see CVE-2024-1234"], own,
+                                       self.never), "none")
+        self.assertEqual(stats.outcome(False, "finding", ["not on API-34, see MR-45"], own, self.never), "none")
+        # a key glued to a suffix is still that key, in the branch and in the reply
+        self.assertEqual(stats.outcome(False, "finding", ["part of PROJ-10"], "feature/PROJ-10_login", self.never), "none")
+        self.assertEqual(stats.outcome(False, "finding", ["moved to PROJ-123_1"], own, self.never), "ticket")
+        self.assertEqual(stats.keys("PROJ-10 XPROJ-10 PROJ-101"), {"PROJ-10", "XPROJ-10", "PROJ-101"})
+
+    def test_thread_on_no_line_with_no_other_evidence_is_unknown_not_none(self):
+        self.assertEqual(stats.outcome(None, "finding", ["ok"], "", self.never), "unknown")
+        self.assertEqual(stats.outcome(None, "finding", [], "", self.never), "unknown")
+
+    def test_gitlab_feeds_the_line_the_replies_the_mr_keys_and_asks_for_commits_once_when_needed(self):
+        asked = []
+
+        def note(i, head=None, *replies):
+            first = {"id": i, "body": f"n{i}" + mark("code-reviewer", "finding"), "created_at": "2026-03-02T10:00:00.000Z",
+                     "author": {"username": "rev"}, **({"position": {"head_sha": head}} if head else {})}
+            return {"notes": [first, {"system": True, "body": "changed this line in version 2, PROJ-999"},
+                              {"body": "also see c0ffee12 and PROJ-888", "author": {"username": "rev"}},  # the poster's own
+                              *({"body": r, "author": {"username": "author"}} for r in replies)]}
+
+        def glab_pages(path):
+            asked.append(path)
+            if path.endswith("/discussions"):
+                return [note(1, "old"),                                  # the line is gone from head
+                        note(2, "head", "Fixed in `c0ffee12`"),          # same line, a commit of this MR
+                        note(3, "head", "Fixed in `c0ffee12` too"),
+                        note(4, "head", "Later, filed PROJ-123"),
+                        note(5, "head", "This is PROJ-10 itself, like PROJ-11 and PROJ-12"),  # title, branch, description
+                        note(6, "head", "n6 is by design"),
+                        note(8, "head", "Fixed in `01d01d01`"),          # a commit from before the thread
+                        note(7, None, "ok")]                             # not on a line
+            if path.endswith("/commits"):
+                return [{"id": "c0ffee12deadbeef", "created_at": "2026-03-03T10:00:00.000Z"},
+                        {"id": "01d01d01deadbeef", "created_at": "2026-03-01T10:00:00.000Z"}]
+            if "/award_emoji" in path:
+                return []
+            return [{"iid": 5, "state": "merged", "merged_at": "2026-03-04T00:00:00Z", "sha": "head",
+                     "title": "feat: [PROJ-10] x", "source_branch": "feature/PROJ-11_x", "description": "after PROJ-12",
+                     "web_url": "https://gl/g/p/-/merge_requests/5"}]
+
+        with patch.object(stats.sweep, "glab_pages", side_effect=glab_pages):
+            s = stats.aggregate(stats.collect("gitlab", "g/p", SINCE, unread=[]))
+        self.assertEqual([t["outcome"] for t in s["threads"]],
+                         ["fixed", "fixed", "fixed", "ticket", "none", "none", "none", "unknown"])
+        self.assertEqual((s["total"]["fixed"], s["total"]["ticketed"], s["total"]["outcome_unknown"]), (3, 1, 1))
+        with patch.object(stats.sweep, "glab_pages", side_effect=glab_pages), \
+                patch.object(stats, "keys", side_effect=lambda text: found.append(text) or set()):
+            found = []
+            stats.collect("gitlab", "g/p", SINCE, unread=[])
+        self.assertTrue(any(str(t).startswith("n4") for t in found))  # the finding's own text reaches the rule
+        line = stats.render({**s, "forge": "gitlab", "host": "h", "repo": "g/p"}, "2026-03-01").splitlines()[2]
+        self.assertTrue(line.rstrip().endswith("fixed   3   ticket   1"), line)
+        # two collections above, one request each: asked once per MR however many replies name a hash
+        self.assertEqual(sum(p.endswith("/merge_requests/5/commits") for p in asked), 2)
+
+    def test_github_feeds_is_outdated_and_the_replies_after_the_finding(self):
+        def node(i, outdated, *replies):
+            body = f"n{i}" + mark("codex", "finding")
+            first = {"body": body, "createdAt": "2026-03-02T10:00:00Z", "author": {"login": "rev"}, "url": f"https://gh/{i}",
+                     "reactions": {"pageInfo": {"hasNextPage": False}, "nodes": []}}
+            return {"isResolved": True, "isOutdated": outdated, "comments": {"totalCount": 1 + len(replies), "nodes": [first]},
+                    "answers": {"nodes": [{"body": body + " PROJ-555"}, {"body": "c0ffee12 PROJ-888", "author": {"login": "rev"}},
+                                          *({"body": r, "author": {"login": "author"}} for r in replies)]}}
+
+        nodes = [node(1, True), node(2, False, "Fixed in c0ffee12"), node(3, False, "Filed PROJ-123"), node(4, False, "no")]
+        page = {"data": {"repository": {"pullRequest": {"reviewThreads": {
+            "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}}}
+        asked = []
+
+        def gh_pages(path):
+            asked.append(path)
+            if path.endswith("/commits?per_page=100"):
+                return [{"sha": "c0ffee12deadbeef", "commit": {"committer": {"date": "2026-03-03T10:00:00Z"}}}]
+            return [{"number": 7, "updated_at": "2026-03-05T00:00:00Z", "merged_at": "2026-03-04T00:00:00Z",
+                     "title": "PROJ-10 x", "head": {"ref": "feature/PROJ-10"}, "body": None}]
+
+        with patch.object(stats.sweep, "gh_pages", side_effect=gh_pages), \
+                patch.object(stats.sweep, "gh_json", return_value=page):
+            s = stats.aggregate(stats.collect("github", "o/r", SINCE, unread=[]))
+        # the first of `answers` is the finding itself: its text is not a reply
+        self.assertEqual([t["outcome"] for t in s["threads"]], ["fixed", "fixed", "ticket", "none"])
+        self.assertEqual(asked.count("repos/o/r/pulls/7/commits?per_page=100"), 1)
 
 
 class AggregateTest(unittest.TestCase):
@@ -341,9 +459,11 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual((s["prs"], s["posters"]), (2, 2))
         # by thread: a is a tie (one up, one down from others), e is useful once though it has two thumbs,
         # b is ignored (merged, nothing happened), d is open on an unmerged MR - not ignored yet
-        self.assertEqual(s["total"], {"threads": 5, "resolved": 2, "useful": 1, "rejected": 1, "ignored": 1, "unrated": 2})
+        self.assertEqual(s["total"], {"threads": 5, "resolved": 2, "useful": 1, "rejected": 1, "ignored": 1, "unrated": 2,
+                                      "fixed": 0, "ticketed": 0, "outcome_unknown": 5})
         self.assertEqual(s["by_source"]["code-reviewer"],
-                         {"threads": 4, "resolved": 1, "useful": 1, "rejected": 0, "ignored": 1, "unrated": 2})
+                         {"threads": 4, "resolved": 1, "useful": 1, "rejected": 0, "ignored": 1, "unrated": 2,
+                          "fixed": 0, "ticketed": 0, "outcome_unknown": 4})
         self.assertEqual(s["by_severity"]["test"]["threads"], 1)
         self.assertEqual(s["rejected_threads"],
                          [{"pr": 2, "source": "test-analyzer", "severity": "test", "class": "unclassified", "url": "u/c"}])

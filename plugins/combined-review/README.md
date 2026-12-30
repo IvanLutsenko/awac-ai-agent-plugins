@@ -2,7 +2,7 @@
 
 Multi-agent code review with CodeRabbit CLI integration.
 
-**Version:** 1.29.0
+**Version:** 1.30.0
 
 ---
 
@@ -188,6 +188,11 @@ longer counted; a finding posted with an unclosed code fence shows the marker as
 reactions are dropped; "resolved" is the forge's flag
 that a thread was closed, not proof that the finding was right. The script counts reviewers and does
 not list them.
+
+Not shipped: an HTML page, numbers kept over months and years (build both from `--json`, it carries a
+record per thread), issue keys in a form other than `PROJ-123`, and an option for the
+five-thread minimum for printing a share, which is a constant in `scripts/review-stats.py`. If you need one of these, or the numbers look wrong on your
+forge, open an [issue](https://github.com/IvanLutsenko/awac-ai-agent-plugins/issues) or a pull request.
 
 ## Default Agents (5)
 
@@ -441,6 +446,15 @@ Every finding includes file path and line number:
 ---
 
 ## Changelog
+
+Something missing or wrong in a release? Open an [issue](https://github.com/IvanLutsenko/awac-ai-agent-plugins/issues) or a pull request.
+
+### 1.30.0
+
+- `/review-stats` says what each finding led to, by signs on the forge: `fixed` (the commented line
+  changed afterwards, or a reply names a later commit of the PR/MR) and `ticket` (a reply names an issue
+  key that is not the PR/MR's own). Both are in the text report and, as `outcome` on every thread record, in `--json`; a thread on
+  no line with neither sign is `unknown` and belongs in no share.
 
 ### 1.29.0
 
