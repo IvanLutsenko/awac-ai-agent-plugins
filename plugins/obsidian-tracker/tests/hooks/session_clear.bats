@@ -78,6 +78,7 @@ teardown() {
   setup_vault_project "parent/$name"
   setup_vault_project "_archive/$name"
   setup_vault_project "other/Sessions/$name"
+  setup_vault_project ".trash/$name"
   mkdir -p "$VAULT_DIR/notes/$name" # no board, dashboard or README: not a project
   hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh" >/dev/null
   grep -q "fix bugs" "$VAULT_DIR/parent/$name/Sessions/Session - "*.md

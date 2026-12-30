@@ -167,3 +167,9 @@ setup() {
     fi
   done
 }
+
+@test "no command pre-approves a tool that moves or deletes a project or switches the vault" {
+  # `allowed-tools` skips the permission prompt; these tools must always reach it
+  run grep -nE '^allowed-tools:.*__(initVault|archiveProject|restoreProject|deleteProject)' "$PLUGIN_ROOT"/commands/*.md
+  [ "$status" -eq 1 ]
+}

@@ -11,11 +11,13 @@ import {
   BOARD_COLUMNS,
   validateVaultPath,
   parseMarkdown,
+  parseMarkdownContent,
   parseBoard,
   writeBoard,
   getNextTaskId,
   getNextDecisionId,
   updateTaskFrontmatter,
+  oneLine,
   readNote,
   getProjectPath,
   sanitizeTitle,
@@ -35,8 +37,9 @@ export type Handler = (vaultPath: string, args: ToolArgs) => Promise<ToolResult>
 
 /** Join a caller-supplied name onto base. Refuses base itself ("", ".") and anything above it ("../x"). */
 function resolveInside(base: string, name: string): string {
-  const target = path.join(base, name);
-  if (!path.resolve(target).startsWith(path.resolve(base) + path.sep)) {
+  // resolve drops a slash at the end: "link/" would mean the folder behind the symlink, not the link
+  const target = path.resolve(path.join(base, name));
+  if (!target.startsWith(path.resolve(base) + path.sep)) {
     throw new Error(`"${name}" points outside "${base}"`);
   }
   return target;
@@ -81,16 +84,51 @@ function writer(handler: Handler, nameArg?: "project" | "parent"): Handler {
 
 const projectWriter = (handler: Handler): Handler => writer(handler, "project");
 
+const PROJECT_FILES = ["!Project Dashboard.md", "README.md", "Board.md"];
+
+// Lookups by name skip these folders, so a project must not be put there
+const SKIPPED_FOLDER = /^(\..*|_archive|Sessions)$/;
+const RESERVED_NAME = new RegExp(SKIPPED_FOLDER, "i"); // "_Archive" is the same folder on macOS
+const inArchive = (relative: string) => /^_archive([\\/]|$)/i.test(relative);
+
+/** An existing folder of the vault, not reached through a symlink that leads out of it. */
+async function isInsideVault(vaultPath: string, dir: string): Promise<boolean> {
+  if (!(await validateVaultPath(dir))) return false;
+  const [root, real] = await Promise.all([fs.realpath(vaultPath), fs.realpath(dir)]);
+  return real === root || real.startsWith(root + path.sep);
+}
+
+/** The caller can spell a name in another letter case or Unicode form than the disk has it. */
+async function nameOnDisk(dir: string): Promise<string> {
+  return path.basename((await fs.lstat(dir)).isSymbolicLink() ? dir : await fs.realpath(dir));
+}
+
+/** A project is a folder with a dashboard, README or board. Moving and deleting are for projects of the vault only. */
+async function requireProject(vaultPath: string, dir: string): Promise<void> {
+  if (!(await isInsideVault(vaultPath, path.dirname(dir)))) throw new Error(`"${dir}" is outside the vault. Nothing was changed.`);
+  for (const file of PROJECT_FILES) {
+    try {
+      await fs.lstat(path.join(dir, file));
+      return;
+    } catch (err: any) {
+      if (err?.code !== "ENOENT") throw err;
+    }
+  }
+  throw new Error(`"${dir}" is not a project: it has no ${PROJECT_FILES.join(", ")}. Nothing was changed.`);
+}
+
+/** Subprojects of two parents can share a name, and the archive is flat: the second one gets this name. */
+const archivedName = (from: string) => `${path.basename(from)} (${path.dirname(from).split(/[\\/]/).join(" - ")})`;
+
 async function findProjectByName(dir: string, name: string, matches: string[]): Promise<void> {
   try {
     const entries = await fs.readdir(dir, { withFileTypes: true });
     for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name === "Sessions" || entry.name === "_archive") continue;
+      if (!entry.isDirectory() || SKIPPED_FOLDER.test(entry.name)) continue;
       const entryPath = path.join(dir, entry.name);
       if (entry.name === name) {
         // Verify it's a project (has Board.md, Dashboard, or README)
-        const markers = ["Board.md", "!Project Dashboard.md", "README.md"];
-        for (const marker of markers) {
+        for (const marker of PROJECT_FILES) {
           try {
             await fs.stat(path.join(entryPath, marker));
             matches.push(entryPath);
@@ -178,7 +216,7 @@ async function scanProject(projectPath: string, name: string, archived: boolean,
   const subprojects: ProjectInfo[] = [];
   const entries = await fs.readdir(projectPath, { withFileTypes: true });
   for (const sub of entries) {
-    if (sub.isDirectory() && sub.name !== "Sessions" && sub.name !== "_archive") {
+    if (sub.isDirectory() && !SKIPPED_FOLDER.test(sub.name)) {
       const subPath = path.join(projectPath, sub.name);
       try {
         const subProject = await scanProject(subPath, sub.name, archived, true);
@@ -331,7 +369,10 @@ export const createProject = writer(async (vaultPath, args) => {
     projectPath = getProjectPath(vaultPath, projectName);
   }
 
-  for (const file of ["!Project Dashboard.md", "README.md", "Board.md"]) {
+  if (RESERVED_NAME.test(projectName)) throw new Error(`"${projectName}" is a reserved name`);
+  if (inArchive(path.relative(vaultPath, projectPath))) throw new Error(`"${parentName}" is in the archive. Restore it first.`);
+
+  for (const file of PROJECT_FILES) {
     const found = await fs.lstat(path.join(projectPath, file)).catch((err: any) => {
       if (err?.code !== "ENOENT") throw err;
       return null;
@@ -347,9 +388,9 @@ export const createProject = writer(async (vaultPath, args) => {
   const projectTag = projectName.toLowerCase().replace(/\s+/g, "-");
   const dashboard = `---
 status: Active
-description: ${args.description ?? ""}
-repository: ${args.repository ?? ""}
-localPath: ${args.localPath ?? ""}
+description: ${oneLine(args.description)}
+repository: ${oneLine(args.repository)}
+localPath: ${oneLine(args.localPath)}
 created: ${createdDate}
 tags: [project, ${projectTag}]
 ---
@@ -520,16 +561,29 @@ export const archiveProject = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectName = args.project as string;
   const projectPath = await resolveProjectPath(vaultPath, projectName);
+  const from = path.join(path.relative(vaultPath, path.dirname(projectPath)), await nameOnDisk(projectPath));
+  if (inArchive(from)) throw new Error(`"${projectName}" is already in the archive`);
+  await requireProject(vaultPath, projectPath);
 
   const archivePath = path.join(vaultPath, "_archive");
   await fs.mkdir(archivePath, { recursive: true });
 
-  // Move first: a refused rename (same name already archived) must leave the status alone
-  const archivedPath = path.join(archivePath, path.basename(projectPath));
+  const parent = path.dirname(from);
+  let archivedPath = path.join(archivePath, path.basename(from));
+  if (parent !== "." && await validateVaultPath(archivedPath)) archivedPath = path.join(archivePath, archivedName(from));
+  if (await validateVaultPath(archivedPath)) {
+    throw new Error(`"${archivedPath}" already exists, nothing was changed. Restore, delete or rename it first.`);
+  }
+
+  // Move first: a refused rename must leave the status alone
   await fs.rename(projectPath, archivedPath);
 
+  let saved = false;
   try {
-    await updateTaskFrontmatter(path.join(archivedPath, "!Project Dashboard.md"), { status: "Archived" });
+    saved = await updateTaskFrontmatter(path.join(archivedPath, "!Project Dashboard.md"), {
+      status: "Archived",
+      "archived-from": JSON.stringify(from.split(path.sep).join("/")), // a name can hold quotes, ":" or "#"
+    });
   } catch (err: any) {
     if (err?.code !== "ENOENT") throw new Error(`Moved to "${archivedPath}", but its status was not updated: ${err?.message}`);
     // Dashboard may not exist, proceed anyway
@@ -540,21 +594,62 @@ export const archiveProject = projectWriter(async (vaultPath, args) => {
       type: "text",
       text: JSON.stringify({
         success: true,
-        message: `Project "${projectName}" archived`,
+        message: `Project "${projectName}" archived`
+          + (saved || parent === "." ? "" : `. Its dashboard is missing or has no properties to keep its parent "${parent}": restoring puts it at the top of the vault`),
         archivedPath,
       }, null, 2),
     }],
   };
 });
 
+/** Where archiveProject took the project from; undefined for archives made before 4.5.11. */
+async function archivedFrom(archivedPath: string): Promise<string | undefined> {
+  const dashboard = (await readIfExists(path.join(archivedPath, "!Project Dashboard.md"))) ?? "";
+  const stored = parseMarkdownContent(dashboard).frontmatter["archived-from"] as string | undefined;
+  try {
+    return stored && JSON.parse(`"${stored}"`); // the parser took the outer quotes off
+  } catch {
+    return stored; // edited by hand
+  }
+}
+
 export const restoreProject = writer(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectName = args.project as string;
   const archivedPath = resolveInside(path.join(vaultPath, "_archive"), projectName);
-  const restoredPath = resolveInside(vaultPath, projectName);
+  let restoredPath = resolveInside(vaultPath, projectName);
 
   const exists = await validateVaultPath(archivedPath);
   if (!exists) throw new Error(`Archived project "${projectName}" not found in _archive`);
+
+  const name = await nameOnDisk(archivedPath);
+  let note = "";
+  if (path.dirname(archivedPath) === path.resolve(vaultPath, "_archive")) {
+    const from = await archivedFrom(archivedPath);
+    if (!from) {
+      note = ". It is at the top of the vault: its dashboard does not say where it was";
+    } else {
+      const home = path.join(vaultPath, from);
+      const parent = path.dirname(home);
+      const skipped = path.dirname(from).split("/").some(folder => folder !== "." && RESERVED_NAME.test(folder));
+      if (!skipped && await isInsideVault(vaultPath, parent)) {
+        // A folder renamed in the archive keeps its new name
+        restoredPath = name === archivedName(from) ? home : path.join(parent, name);
+      } else {
+        note = `. It is at the top of the vault: its parent "${path.dirname(from)}" is not in the vault or is a folder that lookups skip`;
+      }
+    }
+  } else {
+    await requireProject(vaultPath, archivedPath);
+    if (!(await isInsideVault(vaultPath, path.dirname(restoredPath)))) {
+      const outer = path.relative(vaultPath, path.dirname(restoredPath));
+      throw new Error(`"${projectName}" was archived inside "${outer}", nothing was changed. Restore "${outer}" first.`);
+    }
+  }
+  // rename would silently replace an empty folder
+  if (await validateVaultPath(restoredPath)) {
+    throw new Error(`"${restoredPath}" already exists, nothing was changed. Rename "${archivedPath}" to restore it under another name.`);
+  }
 
   await fs.rename(archivedPath, restoredPath);
 
@@ -570,7 +665,7 @@ export const restoreProject = writer(async (vaultPath, args) => {
       type: "text",
       text: JSON.stringify({
         success: true,
-        message: `Project "${projectName}" restored`,
+        message: `Project "${projectName}" restored${note}`,
         restoredPath,
       }, null, 2),
     }],
@@ -593,6 +688,7 @@ export const deleteProject = writer(async (vaultPath, args) => {
     const location = fromArchive ? "_archive" : "vault";
     throw new Error(`Project "${projectName}" not found in ${location}`);
   }
+  await requireProject(vaultPath, targetPath);
 
   await fs.rm(targetPath, { recursive: true, force: true });
 

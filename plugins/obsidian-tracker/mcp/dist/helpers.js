@@ -137,7 +137,7 @@ export async function parseMarkdown(filePath) {
  * Useful for testing without filesystem.
  */
 export function parseMarkdownContent(content) {
-    const frontmatterMatch = content.match(/^---\n([\s\S]*?)\n---\n/);
+    const frontmatterMatch = content.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
     let frontmatter = {};
     let body = content;
     if (frontmatterMatch) {
@@ -451,13 +451,16 @@ export async function getNextDecisionId(projectPath) {
         .map(m => parseInt(m[1], 10));
     return ids.length > 0 ? Math.max(...ids) + 1 : 1;
 }
+/** A property is one line: the rest of a longer text would be read as more properties. */
+export const oneLine = (value) => String(value ?? "").replace(/\s*\n\s*/g, " ");
 /** Returns false, with the note unchanged, when the note has no properties. */
 export async function updateTaskFrontmatter(taskPath, updates) {
     let content = await readNote(taskPath);
     const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
     if (fmMatch) {
         let fm = fmMatch[1];
-        for (const [key, value] of Object.entries(updates)) {
+        for (const [key, text] of Object.entries(updates)) {
+            const value = oneLine(text);
             const regex = new RegExp(`^${key}:.*$`, "m");
             if (regex.test(fm)) {
                 fm = fm.replace(regex, () => `${key}: ${value}`); // a function: "$&" in the value stays text

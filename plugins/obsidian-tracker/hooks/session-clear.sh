@@ -48,7 +48,7 @@ case "$PROJECT_DIR/" in
   "$VAULT"/?*/) ;;
   *)
     NAME=$(printf '%s' "$PROJECT" | sed 's/[][*?\\]/\\&/g') # find reads -name as a pattern
-    PROJECT_DIR=$(find -H "$VAULT" -mindepth 1 \( -name Sessions -o -name _archive \) -prune -o -type d -name "$NAME" -print0 2>/dev/null |
+    PROJECT_DIR=$(find -H "$VAULT" -mindepth 1 \( -name Sessions -o -name _archive -o -name ".*" \) -prune -o -type d -name "$NAME" -print0 2>/dev/null |
       while IFS= read -r -d '' dir; do
         if [ -e "$dir/Board.md" ] || [ -e "$dir/!Project Dashboard.md" ] || [ -e "$dir/README.md" ]; then printf '%s\n' "$dir"; fi
       done)

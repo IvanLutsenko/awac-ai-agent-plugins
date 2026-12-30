@@ -320,6 +320,10 @@ describe("archive / restore / delete", () => {
   it("archive and restore report a status that could not be saved", async () => {
     await fs.chmod(path.join(vault, "alpha", "!Project Dashboard.md"), 0o000);
     await expect(archiveProject(vault, { project: "alpha" })).rejects.toThrow(/Moved to .*_archive\/alpha".*EACCES/);
+    // Restoring reads the dashboard first: it says where the project belongs
+    await expect(restoreProject(vault, { project: "alpha" })).rejects.toThrow(/EACCES/);
+    expect(await exists(path.join(vault, "alpha"))).toBe(false);
+    await fs.chmod(path.join(vault, "_archive", "alpha", "!Project Dashboard.md"), 0o444);
     await expect(restoreProject(vault, { project: "alpha" })).rejects.toThrow(/Moved to .*vault\/alpha".*EACCES/);
   });
 
@@ -369,6 +373,269 @@ describe("archive / restore / delete", () => {
       await expect(restoreProject(vault, { project })).rejects.toThrow(/outside/);
       expect(await snapshot(sandbox)).toEqual(before);
     });
+  });
+
+  it.each([
+    [{ project: "alpha/Sessions", fromArchive: false }],
+    [{ project: ".obsidian", fromArchive: false }],
+    [{ project: "plain", fromArchive: false }],
+    [{ project: "old/Sessions" }],
+  ])("deleteProject refuses %j, a folder that is not a project", async (args) => {
+    await createProject(vault, { name: "old", description: "x" });
+    await archiveProject(vault, { project: "old" });
+    for (const dir of [".obsidian", "plain", "alpha/Sessions", "_archive/old/Sessions"]) {
+      await fs.mkdir(path.join(vault, dir), { recursive: true });
+      await fs.writeFile(path.join(vault, dir, "note.md"), "keep");
+    }
+    const before = await snapshot(vault);
+    await expect(deleteProject(vault, args)).rejects.toThrow(/not a project/);
+    expect(await snapshot(vault)).toEqual(before);
+  });
+
+  it.each(["alpha/Sessions", "plain", "_archive", "_archive/old", "_Archive/old"])("archiveProject refuses %j", async (project) => {
+    await createProject(vault, { name: "old", description: "x" });
+    await archiveProject(vault, { project: "old" });
+    await fs.mkdir(path.join(vault, "alpha", "Sessions"), { recursive: true });
+    await fs.writeFile(path.join(vault, "alpha", "Sessions", "note.md"), "keep");
+    await fs.mkdir(path.join(vault, "plain"));
+    const before = await snapshot(vault);
+    await expect(archiveProject(vault, { project })).rejects.toThrow(/not a project|already in the archive|not found/);
+    expect(await snapshot(vault)).toEqual(before);
+  });
+
+  it.each(["_archive", "_Archive", "Sessions"])("createProject refuses the name %j, which the tools use themselves", async (name) => {
+    await expect(createProject(vault, { name, description: "x" })).rejects.toThrow(/reserved/);
+    await expect(createProject(vault, { name, description: "x", parent: "alpha" })).rejects.toThrow(/reserved/);
+    expect(await exists(path.join(vault, name))).toBe(false);
+  });
+
+  describe("a subproject", () => {
+    const archived = (name: string) => path.join(vault, "_archive", name);
+    beforeEach(async () => {
+      await createProject(vault, { name: "kid", description: "of alpha", parent: "alpha" });
+    });
+
+    it("comes back to its parent", async () => {
+      await archiveProject(vault, { project: "kid" });
+      expect(await exists(path.join(vault, "alpha", "kid"))).toBe(false);
+      const { restoredPath } = parse(await restoreProject(vault, { project: "kid" }));
+      expect(restoredPath).toBe(path.join(vault, "alpha", "kid"));
+      expect(await exists(path.join(vault, "alpha", "kid", "Board.md"))).toBe(true);
+      expect(await exists(path.join(vault, "kid"))).toBe(false);
+    });
+
+    it("comes back to its parent when the vault path is relative", async () => {
+      const relative = path.relative(process.cwd(), vault);
+      await archiveProject(relative, { project: "kid" });
+      await restoreProject(relative, { project: "kid" });
+      expect(await exists(path.join(vault, "alpha", "kid", "Board.md"))).toBe(true);
+    });
+
+    it("does not block archiving its parent, and comes back after it", async () => {
+      await archiveProject(vault, { project: "alpha/kid" });
+      await archiveProject(vault, { project: "alpha" });
+      expect((await fs.readdir(path.join(vault, "_archive"))).sort()).toEqual(["alpha", "kid"]);
+      await restoreProject(vault, { project: "alpha" });
+      expect(await exists(path.join(vault, "alpha", "kid"))).toBe(false);
+      await restoreProject(vault, { project: "kid" });
+      expect(await fs.readdir(path.join(vault, "_archive"))).toEqual([]);
+      expect(await exists(path.join(vault, "alpha", "kid", "Board.md"))).toBe(true);
+    });
+
+    it("comes back to the top, and the answer says so, when its parent is gone", async () => {
+      await archiveProject(vault, { project: "kid" });
+      await deleteProject(vault, { project: "alpha", fromArchive: false });
+      const { restoredPath, message } = parse(await restoreProject(vault, { project: "kid" }));
+      expect(restoredPath).toBe(path.join(vault, "kid"));
+      expect(message).toMatch(/"alpha" is not in the vault/);
+      expect(await exists(path.join(vault, "kid", "Board.md"))).toBe(true);
+    });
+
+    it("without a dashboard comes back to the top, and archiving says so", async () => {
+      await fs.rm(path.join(vault, "alpha", "kid", "!Project Dashboard.md"));
+      expect(parse(await archiveProject(vault, { project: "kid" })).message).toMatch(/top of the vault/);
+      const restored = parse(await restoreProject(vault, { project: "kid" }));
+      expect(restored.restoredPath).toBe(path.join(vault, "kid"));
+      expect(restored.message).toMatch(/does not say where it was/);
+    });
+
+    it.each(["Dancin'", "'90s \"live\": #1", "Проект"])("keeps the name %j, its own and its parent's", async (name) => {
+      await fs.rename(path.join(vault, "alpha"), path.join(vault, name));
+      await fs.rename(path.join(vault, name, "kid"), path.join(vault, name, name));
+      await archiveProject(vault, { project: `${name}/${name}` });
+      expect(parse(await restoreProject(vault, { project: name })).restoredPath).toBe(path.join(vault, name, name));
+      await archiveProject(vault, { project: name });
+      expect(parse(await restoreProject(vault, { project: name })).restoredPath).toBe(path.join(vault, name));
+    });
+
+    it("renamed in the archive comes back to its parent under the new name", async () => {
+      await archiveProject(vault, { project: "kid" });
+      await createProject(vault, { name: "kid", description: "second", parent: "alpha" });
+      await expect(restoreProject(vault, { project: "kid" })).rejects.toThrow(/Rename .*_archive\/kid/);
+      await fs.rename(archived("kid"), archived("kid-2025"));
+      expect(parse(await restoreProject(vault, { project: "kid-2025" })).restoredPath).toBe(path.join(vault, "alpha", "kid-2025"));
+    });
+
+    it("whose parent is gone keeps the name it has in the archive", async () => {
+      await createProject(vault, { name: "beta", description: "x" });
+      await createProject(vault, { name: "kid", description: "of beta", parent: "beta" });
+      await archiveProject(vault, { project: "alpha/kid" });
+      await archiveProject(vault, { project: "beta/kid" });
+      await deleteProject(vault, { project: "beta", fromArchive: false });
+      await createProject(vault, { name: "kid", description: "at the top" });
+      expect(parse(await restoreProject(vault, { project: "kid (beta)" })).restoredPath).toBe(path.join(vault, "kid (beta)"));
+    });
+
+    it("comes back when the dashboard does not end with a line break", async () => {
+      await fs.writeFile(path.join(vault, "alpha", "kid", "!Project Dashboard.md"), "---\nstatus: Active\n---");
+      await archiveProject(vault, { project: "kid" });
+      expect(parse(await restoreProject(vault, { project: "kid" })).restoredPath).toBe(path.join(vault, "alpha", "kid"));
+    });
+
+    it("archived together with its parent is not torn out to the top", async () => {
+      await archiveProject(vault, { project: "alpha" });
+      await fs.mkdir(path.join(archived("alpha"), "Sessions"), { recursive: true });
+      const before = await fs.readdir(archived("alpha"));
+      await expect(restoreProject(vault, { project: "alpha/kid" })).rejects.toThrow(/Restore "alpha" first/);
+      await expect(restoreProject(vault, { project: "alpha/Sessions" })).rejects.toThrow(/not a project/);
+      expect(await fs.readdir(archived("alpha"))).toEqual(before);
+      await createProject(vault, { name: "alpha", description: "new" });
+      expect(parse(await restoreProject(vault, { project: "alpha/kid" })).restoredPath).toBe(path.join(vault, "alpha", "kid"));
+    });
+
+    it("that cannot be read is not called a folder without a dashboard", async () => {
+      await fs.chmod(path.join(vault, "alpha", "kid"), 0o000);
+      try {
+        await expect(deleteProject(vault, { project: "alpha/kid", fromArchive: false })).rejects.toThrow(/EACCES/);
+      } finally {
+        await fs.chmod(path.join(vault, "alpha", "kid"), 0o755);
+      }
+    });
+
+    it("shares its name with another one and both survive", async () => {
+      await createProject(vault, { name: "beta", description: "x" });
+      await createProject(vault, { name: "kid", description: "of beta", parent: "beta" });
+      await archiveProject(vault, { project: "alpha/kid" });
+      const { archivedPath } = parse(await archiveProject(vault, { project: "beta/kid" }));
+      expect(archivedPath).toBe(archived("kid (beta)"));
+      await restoreProject(vault, { project: "kid (beta)" });
+      await restoreProject(vault, { project: "kid" });
+      for (const parent of ["alpha", "beta"]) {
+        expect(await fs.readFile(path.join(vault, parent, "kid", "README.md"), "utf-8")).toContain(`of ${parent}`);
+      }
+    });
+
+    it("does not replace a new project that took its place", async () => {
+      await archiveProject(vault, { project: "kid" });
+      await fs.mkdir(path.join(vault, "alpha", "kid")); // an empty folder is replaced by rename without an error
+      const before = await fs.readdir(path.join(vault, "_archive"));
+      await expect(restoreProject(vault, { project: "kid" })).rejects.toThrow(/already exists/);
+      expect(await fs.readdir(path.join(vault, "_archive"))).toEqual(before);
+    });
+
+    it.each(["../../kid", "../kid", ".", "link/kid", ".trash/kid", "_archive/other/kid", "alpha/Sessions/kid", "/etc/kid"])(
+      "goes to the top when archived-from was edited to %j", async (place) => {
+        await fs.mkdir(path.join(sandbox, "outside"));
+        await fs.symlink(path.join(sandbox, "outside"), path.join(vault, "link"));
+        for (const dir of [".trash", "_archive/other", "alpha/Sessions"]) await fs.mkdir(path.join(vault, dir), { recursive: true });
+        await archiveProject(vault, { project: "kid" });
+        const dashboard = path.join(archived("kid"), "!Project Dashboard.md");
+        const text = await fs.readFile(dashboard, "utf-8");
+        await fs.writeFile(dashboard, text.replace(/^archived-from:.*$/m, `archived-from: ${place}`));
+        const { restoredPath, message } = parse(await restoreProject(vault, { project: "kid" }));
+        expect(restoredPath).toBe(path.join(vault, "kid"));
+        expect(message).toMatch(/at the top of the vault: its parent .* is not in the vault or is a folder that lookups skip/);
+        expect(await fs.readdir(path.join(sandbox, "outside"))).toEqual([]);
+      });
+  });
+
+  it("names come from the disk, not from the way the caller spells them", async (ctx) => {
+    const name = "Край".normalize("NFC");
+    await createProject(vault, { name: "beta", description: "x" });
+    for (const parent of ["alpha", "beta"]) await createProject(vault, { name, description: "x", parent });
+    if (!(await exists(path.join(vault, "ALPHA", name.normalize("NFD"))))) ctx.skip(); // Linux: another folder
+    await archiveProject(vault, { project: `alpha/${name.normalize("NFD").toUpperCase()}` });
+    await archiveProject(vault, { project: `beta/${name}` });
+    expect((await fs.readdir(path.join(vault, "_archive"))).sort()).toEqual([name, `${name} (beta)`]);
+    await restoreProject(vault, { project: `${name.normalize("NFD")} (Beta)` });
+    const inBeta = (await fs.readdir(path.join(vault, "beta"))).filter(f => !/\./.test(f));
+    expect(inBeta).toEqual([name]);
+  });
+
+  it("a folder without a dashboard that is already in the archive can be taken back", async () => {
+    await fs.mkdir(path.join(vault, "_archive", "plain"), { recursive: true });
+    await restoreProject(vault, { project: "plain" });
+    expect(await exists(path.join(vault, "plain"))).toBe(true);
+  });
+
+  it("restoring what was archived inside a project does not follow a symlink out of the vault", async () => {
+    await createProject(vault, { name: "kid", description: "x", parent: "alpha" });
+    await archiveProject(vault, { project: "alpha" });
+    await fs.mkdir(path.join(sandbox, "outside"));
+    await fs.symlink(path.join(sandbox, "outside"), path.join(vault, "alpha"));
+    await expect(restoreProject(vault, { project: "alpha/kid" })).rejects.toThrow(/nothing was changed/);
+    expect(await fs.readdir(path.join(sandbox, "outside"))).toEqual([]);
+  });
+
+  it("the list and the lookup by name agree on hidden folders and on \"sessions\"", async () => {
+    for (const dir of [".kid", "sessions"]) {
+      await fs.mkdir(path.join(vault, "alpha", dir), { recursive: true });
+      await fs.writeFile(path.join(vault, "alpha", dir, "README.md"), "# x");
+    }
+    const listed = JSON.stringify(parse(await listProjects(vault, {})));
+    expect(listed).not.toContain(".kid");
+    expect(listed).toContain("sessions");
+    await expect(archiveProject(vault, { project: ".kid" })).rejects.toThrow(/not found/);
+    await archiveProject(vault, { project: "sessions" });
+    expect(await exists(path.join(vault, "_archive", "sessions"))).toBe(true);
+  });
+
+  it("deleteProject and archiveProject do not reach outside the vault through a symlink", async () => {
+    await fs.mkdir(path.join(sandbox, "outside", "sub"), { recursive: true });
+    await fs.writeFile(path.join(sandbox, "outside", "sub", "README.md"), "# keep");
+    await fs.symlink(path.join(sandbox, "outside"), path.join(vault, "link"));
+    await expect(deleteProject(vault, { project: "link/sub", fromArchive: false })).rejects.toThrow(/outside the vault/);
+    await expect(archiveProject(vault, { project: "link/sub" })).rejects.toThrow(/outside the vault/);
+    expect(await fs.readFile(path.join(sandbox, "outside", "sub", "README.md"), "utf-8")).toBe("# keep");
+  });
+
+  it("a slash at the end of a name does not lead through a symlink to the real folder", async () => {
+    const real = path.join(sandbox, "outside", "real");
+    await fs.mkdir(real, { recursive: true });
+    await fs.writeFile(path.join(real, "README.md"), "# keep");
+    const link = path.join(vault, "plink");
+    await fs.symlink(real, link);
+    await archiveProject(vault, { project: "plink/" });
+    await restoreProject(vault, { project: "plink/" });
+    expect(await fs.readlink(link)).toBe(real);
+    await deleteProject(vault, { project: "plink/", fromArchive: false });
+    expect(await exists(link)).toBe(false);
+    expect(await fs.readFile(path.join(real, "README.md"), "utf-8")).toBe("# keep");
+  });
+
+  it("a short name does not find a project in a hidden folder", async () => {
+    await fs.mkdir(path.join(vault, ".trash", "gone"), { recursive: true });
+    await fs.writeFile(path.join(vault, ".trash", "gone", "README.md"), "# gone");
+    await expect(archiveProject(vault, { project: "gone" })).rejects.toThrow(/not found/);
+    await expect(addTask(vault, { project: "gone", title: "x" })).rejects.toThrow(/not found/);
+  });
+
+  it("createProject refuses a parent in the archive", async () => {
+    await archiveProject(vault, { project: "alpha" });
+    for (const parent of ["_archive", "_archive/alpha"]) {
+      await expect(createProject(vault, { name: "x", description: "x", parent })).rejects.toThrow(/in the archive/);
+      expect(await exists(path.join(vault, parent, "x"))).toBe(false);
+    }
+  });
+
+  it("a description of several lines does not add properties", async () => {
+    const description = "one\nstatus: Fake\r\n  archived-from: .trash/x";
+    await createProject(vault, { name: "multi", description });
+    const shown = async () => parse(await getProject(vault, { name: "multi" })).frontmatter;
+    expect(await shown()).toMatchObject({ status: "Active", description: "one status: Fake archived-from: .trash/x" });
+    await updateProject(vault, { project: "multi", description: `new ${description}` });
+    expect(await shown()).toMatchObject({ status: "Active", description: "new one status: Fake archived-from: .trash/x" });
+    expect(await fs.readFile(path.join(vault, "multi", "README.md"), "utf-8")).toContain("new one\nstatus: Fake");
   });
 
   it("a refused archive or restore leaves both copies as they were", async () => {

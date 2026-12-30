@@ -151,7 +151,7 @@ export async function parseMarkdown(filePath: string) {
  * Useful for testing without filesystem.
  */
 export function parseMarkdownContent(content: string) {
-  const frontmatterMatch = content.match(/^---\n([\s\S]*?)\n---\n/);
+  const frontmatterMatch = content.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
   let frontmatter: Record<string, any> = {};
   let body = content;
 
@@ -495,6 +495,9 @@ export async function getNextDecisionId(projectPath: string): Promise<number> {
   return ids.length > 0 ? Math.max(...ids) + 1 : 1;
 }
 
+/** A property is one line: the rest of a longer text would be read as more properties. */
+export const oneLine = (value: unknown) => String(value ?? "").replace(/\s*\n\s*/g, " ");
+
 /** Returns false, with the note unchanged, when the note has no properties. */
 export async function updateTaskFrontmatter(taskPath: string, updates: Record<string, string>): Promise<boolean> {
   let content = await readNote(taskPath);
@@ -502,7 +505,8 @@ export async function updateTaskFrontmatter(taskPath: string, updates: Record<st
 
   if (fmMatch) {
     let fm = fmMatch[1];
-    for (const [key, value] of Object.entries(updates)) {
+    for (const [key, text] of Object.entries(updates)) {
+      const value = oneLine(text);
       const regex = new RegExp(`^${key}:.*$`, "m");
       if (regex.test(fm)) {
         fm = fm.replace(regex, () => `${key}: ${value}`); // a function: "$&" in the value stays text

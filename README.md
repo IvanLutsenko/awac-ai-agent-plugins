@@ -244,15 +244,15 @@ Project tracking, task management with kanban boards, bug logging, decision reco
 /track-stop                 # Save session to Obsidian
 ```
 
-**Status:** ✅ Production Ready | **Version:** 4.5.10
+**Status:** ✅ Production Ready | **Version:** 4.5.11
 
-**What's New in 4.5.10:**
-- **Fixed:** the session of a subproject tracked by its short name is saved by the hooks. It used to be looked up only at the top of the vault, so it was never saved.
-- **Fixed:** the startup hook says "saved to vault" only when it is. Otherwise it says that nothing was saved and where the record is.
-- **Fixed:** `updateProject` refuses a status, repository or local path when the project has no dashboard to keep them, and changes nothing. It used to report success. `updateTask` says when the completion date and time spent were not saved.
-- **Fixed:** notes and boards with Windows line endings are read and updated. Properties used to stay unchanged, `linkEntity` added a second block of them, and a board got a second set of columns.
-- **Fixed:** the hook that saves a session does not write outside the vault when the tracked name is `..` or alike.
-- **Fixed:** a bug or decision with ".md" in its title is shown under its full title, so `closeBug` finds it by the title you see.
+**What's New in 4.5.11:**
+- **Fixed:** `restoreProject` puts a subproject back under its parent. It used to land at the top of the vault. The dashboard keeps the place in `archived-from`; when it does not, or when the parent is gone, the project goes to the top and the answer says so. A folder renamed in `_archive` comes back under its new name.
+- **Fixed:** subprojects of two parents with the same name can both be archived: the second one becomes `name (parent)`.
+- **Fixed:** `deleteProject` and `archiveProject` refuse a folder that is not a project (no dashboard, README or board), such as `.obsidian` or `alpha/Sessions`. `createProject` refuses `_archive`, `Sessions` and names that start with a dot, and a parent in the archive.
+- **Fixed:** `deleteProject` and `archiveProject` do not reach outside the vault through a symlinked folder, and a short name no longer finds a project in a hidden folder such as `.trash`.
+- **Fixed:** a description of several lines is one line in the dashboard properties. Its other lines used to be read as properties.
+- **Changed:** the slash commands no longer pre-approve `deleteProject`, `archiveProject`, `restoreProject` and `initVault`: each call asks, unless your own settings allow it.
 
 **Features:**
 - Auto-tracking via hooks (PreCompact, SessionStart, PostToolUse)

@@ -118,7 +118,7 @@ Located at `.claude/obsidian-tracking.json`:
 | `listProjects` | List all projects with subproject tree (supports `includeArchived`) |
 | `getProject` | Get project details |
 | `createProject` | Create new project |
-| `archiveProject` | Archive a project (move to `_archive/`) |
+| `archiveProject` | Archive a project (move to `_archive/`; the dashboard keeps its place in `archived-from`) |
 | `restoreProject` | Restore an archived project |
 | `deleteProject` | Permanently delete a project |
 | `addTask` | Create task with auto-increment ID + kanban board |
@@ -185,7 +185,7 @@ The plugin auto-allows read-only and additive MCP tools via a `PermissionRequest
 | `restoreProject` | Restore an archived project |
 | `initVault` | Set the vault path — for every running session at once |
 
-The plugin's own slash commands pre-approve some of these tools while the command runs (`allowed-tools` in `commands/*.md`).
+The plugin's own slash commands do not pre-approve them either (`allowed-tools` in `commands/*.md`), except `deleteTask` in `/task`. An `allow` rule in your settings still does, `mcp__plugin_obsidian-tracker_obsidian__*` included.
 
 ### Overriding the policy
 
@@ -241,9 +241,17 @@ To disable auto-allow entirely, disable the plugin or remove the `PermissionRequ
 
 ## Version
 
-4.5.10
+4.5.11
 
 ## Changelog
+
+### 4.5.11
+- **Fixed:** `restoreProject` puts a subproject back under its parent. It used to land at the top of the vault. The dashboard keeps the place in `archived-from`; when it does not, or when the parent is gone, the project goes to the top and the answer says so. A folder renamed in `_archive` comes back under its new name.
+- **Fixed:** subprojects of two parents with the same name can both be archived: the second one becomes `name (parent)`.
+- **Fixed:** `deleteProject` and `archiveProject` refuse a folder that is not a project (no dashboard, README or board), such as `.obsidian` or `alpha/Sessions`. `createProject` refuses `_archive`, `Sessions` and names that start with a dot, and a parent in the archive.
+- **Fixed:** `deleteProject` and `archiveProject` do not reach outside the vault through a symlinked folder, and a short name no longer finds a project in a hidden folder such as `.trash`.
+- **Fixed:** a description of several lines is one line in the dashboard properties. Its other lines used to be read as properties.
+- **Changed:** the slash commands no longer pre-approve `deleteProject`, `archiveProject`, `restoreProject` and `initVault`: each call asks, unless your own settings allow it.
 
 ### 4.5.10
 - **Fixed:** the session of a subproject tracked by its short name is saved by the hooks. It used to be looked up only at the top of the vault, so it was never saved.

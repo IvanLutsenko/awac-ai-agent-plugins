@@ -29,7 +29,7 @@ import { handlers } from "./handlers.js";
 // --- Server ---
 
 const server = new Server(
-  { name: "obsidian-tracker", version: "4.5.10" },
+  { name: "obsidian-tracker", version: "4.5.11" },
   { capabilities: { tools: {} } }
 );
 
@@ -144,7 +144,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "archiveProject",
-        description: "Archive a project (move to _archive folder)",
+        description: "Archive a project (move to _archive folder). Its dashboard remembers where it was",
         inputSchema: {
           type: "object",
           properties: {
@@ -155,7 +155,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "restoreProject",
-        description: "Restore an archived project back to active",
+        description: "Restore an archived project to the place it was archived from",
         inputSchema: {
           type: "object",
           properties: {
@@ -166,7 +166,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "deleteProject",
-        description: "Permanently delete a project",
+        description: "Permanently delete a project. Refuses a folder without a dashboard, README or board",
         inputSchema: {
           type: "object",
           properties: {
