@@ -2,7 +2,11 @@
 
 Bridge between a short brief and image-gen web UIs (Gemini Imagen 3, ChatGPT DALL-E 3, Grok Aurora, Midjourney). No API keys, no payments — uses your existing browser sessions.
 
-Version: 0.1.2
+Version: 0.1.3
+
+## What's New in 0.1.3
+
+- Settings: a comment after a value (`default_target: gemini  # gemini | chatgpt | grok | midjourney`, as in the example below) is no longer read as part of the value.
 
 ## What's New in 0.1.2
 

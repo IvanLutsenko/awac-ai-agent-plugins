@@ -367,7 +367,7 @@ macOS notifications for Claude Code in your system language.
 
 Bridge between a short brief and image-gen web UIs (Gemini Imagen 3, ChatGPT DALL-E 3, Grok Aurora, Midjourney). Crafts a target-tuned prompt, copies it to clipboard, opens the target — no API keys, no payments.
 
-**What's New in 0.1.2:** Codex: the generated skills are rebuilt by the current converter. Helper scripts now ship inside each skill and are called as `<this skill directory>/scripts/...`, not through repo-relative `plugins/drawbridge/scripts/...` paths that do not exist once the plugin is installed. Command skills end with a `## Codex differences` note. Claude Code behaviour is unchanged.
+**What's New in 0.1.3:** a comment after a value in the settings is no longer read as part of the value. 0.1.2: Codex: the generated skills are rebuilt by the current converter. Helper scripts now ship inside each skill and are called as `<this skill directory>/scripts/...`, not through repo-relative `plugins/drawbridge/scripts/...` paths that do not exist once the plugin is installed. Command skills end with a `## Codex differences` note. Claude Code behaviour is unchanged.
 
 📚 **[Full Documentation](plugins/drawbridge/README.md)**
 
@@ -386,7 +386,7 @@ Bridge between a short brief and image-gen web UIs (Gemini Imagen 3, ChatGPT DAL
 /draw-config set default_target chatgpt          # change default
 ```
 
-**Status:** 🔨 Beta | **Version:** 0.1.2
+**Status:** 🔨 Beta | **Version:** 0.1.3
 
 **Features:**
 - Per-target prompt fine-tuning (Imagen prose / DALL-E structure / Aurora density / MJ tag syntax)
@@ -437,7 +437,7 @@ Automated vertical clip creator for talks and presentations. Whisper + Claude + 
 
 Talk decks on top of the [Craft](https://github.com/IvanLutsenko/craft) skill: a fresh holiday theme per talk, the author's defaults, a themed Harold on the closing slide, a PDF for organizers and a card on the author's site.
 
-**What's New in 0.6.1:** Codex no longer lists `/deck-harold` twice (its own `source-command-deck-harold` next to the generated skill). 0.6.0: `/deck-new` may offer one or two signature SVG scenes for claims the audience would underestimate, built only on the author's pick. 0.5.1: `/deck-publish --public` takes a deck published with `--hidden` onto the site. 0.5.0: `/deck-google-slides` in 2x with counters as GIFs and `--update` in place, so transitions and the organizer's copy survive; `/deck-publish --hidden` for a deck reachable by link only.
+**What's New in 0.7.0:** `/deck-publish` refuses to overwrite a site folder this deck did not release; `--replace` takes it over (decks published before 0.7.0 need it once). A comment after a value in the settings no longer breaks it. 0.6.1: Codex no longer lists `/deck-harold` twice (its own `source-command-deck-harold` next to the generated skill). 0.6.0: `/deck-new` may offer one or two signature SVG scenes for claims the audience would underestimate, built only on the author's pick. 0.5.1: `/deck-publish --public` takes a deck published with `--hidden` onto the site. 0.5.0: `/deck-google-slides` in 2x with counters as GIFs and `--update` in place, so transitions and the organizer's copy survive; `/deck-publish --hidden` for a deck reachable by link only.
 
 📚 **[Full Documentation](plugins/talk-deck/README.md)**
 
@@ -459,7 +459,7 @@ Talk decks on top of the [Craft](https://github.com/IvanLutsenko/craft) skill: a
 /deck-publish --event "Podlodka #17"            # card on the author's site, no push; --hidden for link-only
 ```
 
-**Status:** 🔨 Beta | **Version:** 0.6.1
+**Status:** 🔨 Beta | **Version:** 0.7.0
 
 **Features:**
 - Needs the Craft skill; the plugin holds only commands and a hook

@@ -9,9 +9,12 @@ check() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: expect
 export HOME="$tmp/home"; mkdir -p "$HOME/.claude"
 cat > "$HOME/.claude/talk-deck.local.md" <<'CFG'
 ---
-author: "Test Author"
-contact: https://example.com/a:b
-site_repo: ~/site
+author: "Test Author"        # cover and closing byline
+contact: https://example.com/a:b#c   # the one QR
+site_repo: ~/site            # decks go to <site_repo>/res/<slug>
+decks_dir:                   # optional
+google_email: 'a # b'
+nick: 'O'Brien # x' # a quote inside
 ---
 body: ignored
 CFG
@@ -21,7 +24,10 @@ source "$root/scripts/lib.sh"
 cd "$tmp"
 
 check "quoted value" "$(td_author)" "Test Author"
-check "colon inside a value" "$(td_contact)" "https://example.com/a:b"
+check "colon and # inside a value, comment cut" "$(td_contact)" "https://example.com/a:b#c"
+check "a comment is not a value" "$(td_get decks_dir)" ""
+check "# inside quotes stays" "$(td_get google_email)" "a # b"
+check "a quote inside quotes does not end the value" "$(td_get nick)" "O'Brien # x"
 check "default language" "$(td_lang)" "ru"
 check "decks dir from site repo" "$(td_decks_dir)" "$HOME/site/res"
 check "deck of a nested file" "$(td_deck_of "$HOME/site/res/talk/media/x.png" 2>/dev/null || echo none)" "$HOME/site/res/talk"
@@ -83,7 +89,7 @@ print(json.dumps(final if "--final" in sys.argv else steps))
 PY
 cat > "$craft/scripts/lib.py" <<'PY'
 def chromium_args(width, height):
-    code = "import sys; [open(a.split('=', 1)[1], 'w').write('pdf') for a in sys.argv if a.startswith('--print-to-pdf=')]"
+    code = "import sys; [open(a.split('=', 1)[1], 'w').write('pdf') for a in sys.argv if a.startswith(('--print-to-pdf=', '--screenshot='))]"
     return ["python3", "-c", code]
 PY
 mkdir -p "$tmp/bin"
@@ -136,11 +142,18 @@ out = pathlib.Path(a[a.index("--out") + 1]) / a[a.index("--name") + 1]
 out.mkdir(parents=True)
 (out / "index.html").write_text('<head>\n<meta name="viewport" content="width=device-width">\n</head>\n')
 (out / "README.txt").write_text("for the organizer")
+(out / "manifest.json").write_text('{"name": "talk"}')
 PY
+publish() { CRAFT_HOME="$craft" CHROMIUM=/bin/true bash "$root/scripts/publish-release.sh" "$@"; }
+# A copy released before the mark existed: refused once, taken over with --replace, ours from then on.
 mkdir -p "$HOME/site/res/talk-x"; : > "$HOME/site/res/talk-x/stale.css"; : > "$HOME/site/res/talk-x/cover.jpg"
-CRAFT_HOME="$craft" CHROMIUM=/bin/true bash "$root/scripts/publish-release.sh" "$tmp/rh" --slug talk-x --hidden >/dev/null
+err="$(publish "$tmp/rh" --slug talk-x --hidden 2>&1 >/dev/null)"
+check "a folder without this deck's mark is refused" "$? $(ls "$HOME/site/res/talk-x" | tr '\n' ' ')" "1 cover.jpg stale.css "
+check "the refusal lists what is there" "$(grep -c 'stale.css' <<<"$err") $(grep -c -- '--replace' <<<"$err")" "1 1"
+publish "$tmp/rh" --slug talk-x --hidden --replace >/dev/null
 check "publish-release adds noindex when hidden" "$(grep -c 'noindex' "$HOME/site/res/talk-x/index.html")" "1"
-check "publish-release drops stale files, keeps the cover, skips the README" "$(ls "$HOME/site/res/talk-x" | tr '\n' ' ')" "cover.jpg index.html "
+check "publish-release drops stale files, keeps the cover, skips the README" "$(ls "$HOME/site/res/talk-x" | tr '\n' ' ')" "cover.jpg index.html manifest.json "
+check "the public manifest does not give away the deck's path" "$(grep -c '"deck"' "$HOME/site/res/talk-x/manifest.json") $(grep -c "$tmp" "$HOME/site/res/talk-x/manifest.json")" "1 0"
 out="$(CRAFT_HOME="$craft" CHROMIUM=/bin/true bash "$root/scripts/publish-release.sh" "$tmp/rh" --slug talk-x 2>&1)"
 check "a hidden deck stays hidden on re-publish" "$(grep -c 'noindex' "$HOME/site/res/talk-x/index.html") $(grep '^hidden=' <<<"$out")" "1 hidden=1"
 out="$(CRAFT_HOME="$craft" CHROMIUM=/bin/true bash "$root/scripts/publish-release.sh" "$tmp/rh" --slug talk-x --public 2>&1)"
@@ -154,6 +167,7 @@ out = pathlib.Path(a[a.index("--out") + 1]) / a[a.index("--name") + 1]
 (out / "media").mkdir(parents=True)
 (out / "index.html").write_text('<head>\n<meta name="robots" content="index, follow">\n</head>\n')
 (out / "media" / "cover.jpg").write_text("a picture of the deck")
+(out / "manifest.json").write_text('{"name": "talk"}')
 PY
 CRAFT_HOME="$craft" CHROMIUM=/bin/true bash "$root/scripts/publish-release.sh" "$tmp/rh" --slug talk-y --hidden >/dev/null
 check "hidden replaces an indexing robots meta" "$(grep -c 'content="noindex, nofollow"' "$HOME/site/res/talk-y/index.html") $(grep -c 'index, follow' "$HOME/site/res/talk-y/index.html")" "1 0"
@@ -163,6 +177,46 @@ CRAFT_HOME="$craft" CHROMIUM=/bin/true bash "$root/scripts/publish-release.sh" "
 check "--public strips a noindex the deck itself carries" "$(grep -c 'robots' "$HOME/site/res/talk-y/index.html")" "0"
 CRAFT_HOME="$craft" CHROMIUM=/bin/true bash "$root/scripts/publish-release.sh" "$tmp/rh" --slug ../escape >/dev/null 2>&1
 check "a slug with a path is refused" "$?" "1"
+
+# publish-release.sh never wipes what is not a copy of this deck.
+mkdir -p "$HOME/site/res/images"; echo logo > "$HOME/site/res/images/logo.png"
+publish "$tmp/rh" --slug images >/dev/null 2>&1
+check "a foreign site folder survives" "$? $(cat "$HOME/site/res/images/logo.png")" "1 logo"
+mkdir -p "$tmp/other/rh"; cp "$tmp/rh/index.html" "$tmp/rh/deck-theme.css" "$tmp/other/rh/"
+publish "$tmp/rh" >/dev/null; before="$(cat "$HOME/site/res/rh/"*.*)"; publish "$tmp/other/rh" >/dev/null 2>&1
+check "another deck with the same folder name is refused" "$?" "1"
+check "the refused deck changed nothing" "$(cat "$HOME/site/res/rh/"*.*)" "$before"
+publish "$tmp/rh" >/dev/null 2>&1
+check "the first deck still publishes over its own copy" "$?" "0"
+mv "$tmp/rh" "$tmp/moved"; publish "$tmp/moved" --slug rh >/dev/null 2>&1
+check "a moved deck keeps its copy" "$?" "0"
+mv "$tmp/moved" "$tmp/rh"
+if [[ -d "$tmp/RH" ]]; then
+  publish "$tmp/RH" --slug rh >/dev/null 2>&1; check "the deck's path in another case is the same deck" "$?" "0"
+fi
+for flag in "" --replace; do
+  mkdir -p "$HOME/site/res/nest/a/b"; cp "$tmp/rh/index.html" "$tmp/rh/deck-theme.css" "$HOME/site/res/nest/a/b/"
+  publish "$HOME/site/res/nest/a/b" --slug nest $flag >/dev/null 2>&1
+  check "a deck inside the target is refused ${flag:-without flags}" "$? $([[ -f "$HOME/site/res/nest/a/b/deck-theme.css" ]] && echo kept)" "1 kept"
+  publish "$HOME/site/res/talk" $flag >/dev/null 2>&1
+  check "the site copy itself is refused ${flag:-without flags}" "$? $([[ -f "$HOME/site/res/talk/deck-theme.css" ]] && echo kept)" "1 kept"
+  if [[ -d "$HOME/site/res/PLAIN" ]]; then  # a case-insensitive disk, the macOS default
+    cp "$tmp/rh/index.html" "$tmp/rh/deck-theme.css" "$HOME/site/res/plain/"
+    publish "$HOME/site/res/plain" --slug PLAIN $flag >/dev/null 2>&1
+    check "the site copy under another case is refused ${flag:-without flags}" "$? $([[ -f "$HOME/site/res/plain/deck-theme.css" ]] && echo kept)" "1 kept"
+  fi
+done
+
+# publish-prep.sh: the cover is made aside, so the deck's own cover.png stays.
+cat > "$tmp/bin/sips" <<'SH'
+#!/bin/bash
+if [[ "$1" == -g ]]; then printf '  pixelWidth: 1600\n  pixelHeight: 900\n'; else cp "$7" "$9"; fi  # -s format jpeg -s formatOptions 82 IN --out OUT
+SH
+chmod +x "$tmp/bin/sips"
+echo "the deck's own picture" > "$HOME/site/res/talk/cover.png"
+out="$(PATH="$tmp/bin:$PATH" CRAFT_HOME="$craft" CHROMIUM=/bin/true bash "$root/scripts/publish-prep.sh" talk 2>&1)"
+check "publish-prep makes the card cover from the screenshot" "$(grep '^cover=' <<<"$out") $(cat "$HOME/site/res/talk/cover.jpg")" "cover=res/talk/cover.jpg pdf"
+check "publish-prep keeps the deck's cover.png" "$(cat "$HOME/site/res/talk/cover.png" 2>/dev/null)" "the deck's own picture"
 
 # slides-frames.sh: no flags must survive bash 3.2 under set -u; flags pass through to node.
 printf '#!/bin/bash\necho "node $*"\n' > "$tmp/bin/node"; chmod +x "$tmp/bin/node"

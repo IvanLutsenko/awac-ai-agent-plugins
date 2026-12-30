@@ -14,17 +14,19 @@ version: 0.1.0
 
 A deck made in the site's `res/` folder (`decks_dir`) is already in place, so publishing is a check and a card. A deck kept elsewhere is first released into `<site>/res/<slug>`. Committing and pushing the site stays with the author.
 
-Parse `$ARGUMENTS`: `deck` (slug, path or empty for the current folder), `--event` (where it was presented), `--video` (a YouTube id, if there is a recording), `--hidden` (reachable by its link only: `noindex`, no card), `--public` (a deck published hidden before now goes on the site: `noindex` off, card on), `--slug` (the folder name on the site for a deck kept elsewhere; default: the deck folder's name).
+Parse `$ARGUMENTS`: `deck` (slug, path or empty for the current folder), `--event` (where it was presented), `--video` (a YouTube id, if there is a recording), `--hidden` (reachable by its link only: `noindex`, no card), `--public` (a deck published hidden before now goes on the site: `noindex` off, card on), `--slug` (the folder name on the site for a deck kept elsewhere; default: the deck folder's name), `--replace` (take over a non-empty site folder this deck did not release).
 
 ## 0. A deck outside the site repo
 
 When the deck is not inside `site_repo` (or for any `--hidden` publish of such a deck):
 
 ```bash
-bash <this skill directory>/scripts/publish-release.sh <deck> [--slug name] [--hidden | --public]
+bash <this skill directory>/scripts/publish-release.sh <deck> [--slug name] [--hidden | --public] [--replace]
 ```
 
 It runs the full check, builds Craft's release (only linked files, cache busters on CSS and scripts) and syncs it over `<site>/res/<slug>`, keeping the card's `cover.jpg`. A site copy that already had `noindex` keeps it, so a hidden deck stays hidden on every re-publish; `--public` drops it. It prints `deck=` (the site copy), `path=` and `hidden=`. With `hidden=1` skip the card: report the page URL on the site's domain (from the site's `CLAUDE.md`) and go to step 3. Otherwise continue with step 1 on the site copy.
+
+It deletes everything else in the target folder, so it refuses a non-empty folder that this deck did not release: another deck, the site's own files, a copy published before 0.7.0, or a deck whose source folder was cloned or restored anew since. On a refusal show the author what it listed and ask: another `--slug`, or `--replace` if the folder really is an old copy of this deck. Never add `--replace` on your own. One run with it marks the copy (`deck` in its `manifest.json`), and later publishes need no flag. A deck that lies inside the target folder is refused in any case.
 
 `--public` for a deck already inside the site repo: remove its robots meta and go on with step 1.
 

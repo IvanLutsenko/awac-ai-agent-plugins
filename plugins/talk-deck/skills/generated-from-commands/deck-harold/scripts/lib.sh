@@ -27,7 +27,9 @@ td_get() {
       if (idx == 0) next
       name = substr($0, 1, idx - 1); sub(/[[:space:]]+$/, "", name)
       val = substr($0, idx + 1); sub(/^[[:space:]]+/, "", val); sub(/[[:space:]]+$/, "", val)
-      gsub(/^["'\'']|["'\'']$/, "", val)
+      # As in YAML, " #" starts a comment, but not inside quotes. The closing quote is the one with nothing but a comment after it.
+      if (val ~ /^["'\'']/) { q = substr(val, 1, 1); val = substr(val, 2); sub(q "([[:space:]]+#.*)?$", "", val) }
+      else sub(/(^|[[:space:]]+)#.*$/, "", val)
       if (name == k) { print val; exit }
     }
   ' "$file"

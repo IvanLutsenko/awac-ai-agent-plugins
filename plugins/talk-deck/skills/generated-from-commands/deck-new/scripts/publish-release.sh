@@ -4,15 +4,18 @@
 # busters on CSS and scripts) synced over the old copy. --hidden, or a site copy
 # that already had it, keeps <meta name="robots" content="noindex, nofollow">;
 # --public drops it, for a hidden deck that goes on the site with a card.
-# Usage: publish-release.sh [deck] [--slug name] [--hidden | --public]
+# A non-empty target is overwritten only when this deck released it before (the
+# "deck" mark in its manifest.json); --replace takes over any other folder.
+# Usage: publish-release.sh [deck] [--slug name] [--hidden | --public] [--replace]
 
 source "$(dirname "$0")/lib.sh"
 
-deck_arg="" slug="" hidden=0 public=0 prev=""
+deck_arg="" slug="" hidden=0 public=0 replace=0 prev=""
 for arg in "$@"; do
   if [[ "$prev" == --slug ]]; then slug="$arg"
   elif [[ "$arg" == --hidden ]]; then hidden=1
   elif [[ "$arg" == --public ]]; then public=1
+  elif [[ "$arg" == --replace ]]; then replace=1
   elif [[ "$arg" != --slug ]]; then deck_arg="$arg"; fi
   prev="$arg"
 done
@@ -24,9 +27,24 @@ site="$(td_site_repo)"
 slug="${slug:-$(basename "$deck")}"
 [[ "$slug" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "talk-deck: bad slug '$slug'" >&2; exit 1; }
 target="$site/res/$slug"
-# rsync --delete over the deck itself would wipe every file the release leaves out.
-[[ "$(cd "$deck" && pwd -P)" != "$(cd "$target" 2>/dev/null && pwd -P)" ]] \
-  || { echo "talk-deck: $deck is already the site copy; publish it without publish-release.sh" >&2; exit 1; }
+# rsync --delete over the deck or a folder above it would wipe the source. -ef sees through symlinks and letter case.
+deck_real="$(cd "$deck" && pwd -P)" || exit 1
+dir="$deck_real"
+while :; do
+  [[ "$dir" -ef "$target" ]] && { echo "talk-deck: $deck is inside the site copy $target; publish it without publish-release.sh" >&2; exit 1; }
+  [[ "$dir" == / ]] && break
+  dir="$(dirname "$dir")"
+done
+# The mark is the inode of the deck folder: it survives a move or another letter case in the path,
+# and the public manifest says nothing about where the deck lives.
+mark="$(ls -di "$deck_real" | awk '{print $1}')"
+[[ -n "$mark" ]] || { echo "talk-deck: cannot read the inode of $deck_real" >&2; exit 1; }
+if (( ! replace )) && [[ -n "$(ls -A "$target" 2>/dev/null)" ]] && ! grep -q "\"deck\": \"$mark\"" "$target/manifest.json" 2>/dev/null; then
+  { echo "talk-deck: $target is not a copy this deck released, publishing would delete what is there:"
+    ls -A "$target" | head -20
+    echo "talk-deck: choose another --slug, or pass --replace if this folder is an old copy of the deck"; } >&2
+  exit 1
+fi
 
 python3 "$craft/scripts/check_project.py" "$deck" --full || { echo "talk-deck: the deck fails the full check" >&2; exit 1; }
 work="$(mktemp -d)"
@@ -54,6 +72,15 @@ html = html[:m.end()] + '\n<meta name="robots" content="noindex, nofollow">' + h
 open(path, "w", encoding="utf-8").write(html)
 PY
 fi
+python3 - "$work/$slug/manifest.json" "$mark" <<'PY' || exit 1
+import json, sys
+path, mark = sys.argv[1:]
+with open(path, encoding="utf-8") as f:
+    manifest = json.load(f)
+manifest["deck"] = mark
+with open(path, "w", encoding="utf-8") as f:
+    f.write(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+PY
 mkdir -p "$target"
 # The site keeps its card cover next to the deck; the organizer README is for the archive only.
 rsync -a --delete --exclude /cover.jpg --exclude /README.txt "$work/$slug/" "$target/" || exit 1

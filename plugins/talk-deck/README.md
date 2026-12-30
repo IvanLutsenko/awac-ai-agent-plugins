@@ -2,7 +2,14 @@
 
 Talk decks on top of the [Craft](https://github.com/IvanLutsenko/craft) skill: a fresh holiday theme per talk, the author's defaults, a themed Harold on the closing slide, a PDF for organizers or a repo, a Google Slides copy, a roast by every agent and a card on the author's site. The plugin holds only commands and a hook; the design system, the samples and the checks stay in Craft.
 
-Version: 0.6.1
+Version: 0.7.0
+
+## What's New in 0.7.0
+
+- `/deck-publish` no longer wipes a site folder that is not a copy of the deck. It used to sync with `--delete` over any `<site>/res/<slug>`, so `--slug images` erased the site's pictures, a second deck from a folder of the same name replaced the first, and a deck inside the target, or the same folder in another letter case, lost its source. Now a non-empty folder is overwritten only when this deck released it before: the release leaves a mark in its `manifest.json`, the inode of the deck folder, so moving the deck does not matter.
+- `--replace` takes over a folder without the mark. Decks published before 0.7.0 need it once, and so does a deck cloned or restored into a new folder.
+- The card cover is rendered in a temporary folder, so a `cover.png` that belongs to the deck stays.
+- Settings: a comment after a value (`lang: ru  # deck language`, as in the example below) is no longer read as part of the value.
 
 ## What's New in 0.6.1
 
@@ -101,6 +108,7 @@ google_email:                # /deck-google-slides account, asked on first use
 /deck-publish --event "Podlodka #17"            # full check, cover, a card on the site in every language
 /deck-publish --hidden --slug my-talk           # a deck kept elsewhere, by link only: noindex, no card
 /deck-publish --public --slug my-talk           # the same deck goes public: noindex off, card on
+/deck-publish --replace --slug my-talk          # take over a site folder this deck did not release
 ```
 
 A deck outside a repo gets its own git: commit `round N: <what>` before each round of edits and roll back with git instead of copying the folder. The deck root holds an empty `.talk-deck` marker: a review gate can skip repos with the marker and no remote, since this is a deck's history, not code. A commit hook that still refuses an agent commit is the author's call, not something to work around. A new deck closes with an `end` slide; `/deck-harold place` swaps it for the `harold` layout once the picture exists. `/deck-publish` never commits or pushes the site.
