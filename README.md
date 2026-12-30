@@ -286,7 +286,12 @@ python3 plugins/plugin-cross-port/scripts/cross_port.py plugin adapt plugins/exa
 python3 plugins/plugin-cross-port/scripts/cross_port.py plugin adapt plugins/example --apply
 ```
 
-**Status:** 🔨 Beta | **Version:** 0.13.3
+**Status:** 🔨 Beta | **Version:** 0.14.0
+
+**What's New in 0.14.0:**
+- The pre-commit hook stages only what sync writes, not the whole working tree.
+- Sync no longer deletes a plugin directory whose marketplace entry is gone, and a failed sync leaves both marketplaces and the state untouched.
+- `marketplace check` also compares marketplace versions with `plugin.json`; snapshots no longer pile up in the temp directory.
 
 **What's New in 0.13.3:**
 - `/install-hook` called with more than one word no longer writes a hook with that word in place of the plugin name.

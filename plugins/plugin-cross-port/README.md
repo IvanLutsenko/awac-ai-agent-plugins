@@ -6,7 +6,7 @@ Converts individual plugins in either direction and reconciles dual-target
 Claude Code and Codex marketplaces. A repository chooses one canonical
 marketplace, while each plugin keeps its own `source_of_truth`.
 
-**Version:** 0.13.3
+**Version:** 0.14.0
 
 ---
 
@@ -136,20 +136,31 @@ python3 plugins/plugin-cross-port/scripts/cross_port.py \
 
 `marketplace attach` records repository-level state in
 `.plugin-cross-port.marketplace.json`. The selected marketplace owns root
-metadata, active plugin ordering, and deletion. Each plugin state file owns its
-own `source_of_truth`, so mixed repositories are supported.
+metadata and active plugin ordering. Each plugin state file owns its own
+`source_of_truth`, so mixed repositories are supported.
 
-If a canonical marketplace entry is removed, `marketplace sync` removes the
-entire `plugins/<name>/` directory after validating that the path is local,
-inside `plugins_dir`, and has a basename matching the plugin name. Use Git to
-recover deleted plugin files.
+Sync never deletes a plugin. If a canonical marketplace entry is gone but
+`plugins/<name>/` is still there, `marketplace sync` fails and changes nothing:
+restore the entry, or delete the directory yourself and run it again.
 
-Failed or review-required Codex targets are published with
-`policy.installation: "NOT_AVAILABLE"`. Failed Claude Code targets are omitted
-from the Claude Code marketplace because there is no confirmed disabled field.
+When a plugin fails to convert, sync exits 1, puts that plugin's files back and
+writes neither marketplace nor the marketplace state, so the published state stays
+the last good one. Plugins that did convert keep their regenerated files on disk,
+unstaged. Review-required Codex targets are published with
+`policy.installation: "NOT_AVAILABLE"`; review-required Claude Code targets are
+omitted, because there is no confirmed disabled field.
+
+`marketplace check` changes nothing and exits 1 when generated output is stale or
+a version in the Claude Code marketplace differs from the plugin's `plugin.json`.
 
 The pre-commit hook delegates to `marketplace sync --changed-only ... --stage`
 and rejects staged edits on generated sides according to plugin-level state.
+`--stage` adds only what sync writes: the generated side and state file of the
+synced plugins, the generated marketplace and the marketplace state. Output is
+generated from the working tree, so a plugin with unstaged sources (manifest,
+`commands/`, `agents/`, `scripts/`) keeps its output out of the commit, and a
+commit that takes only part of a plugin's source changes is rejected: stage or
+stash the rest.
 
 See `references/continuous-mode.md` for GitHub Actions and pre-commit hook examples.
 
@@ -200,6 +211,16 @@ available and emit a warning.
 ---
 
 ## Changelog
+
+### 0.14.0
+- **Fixed:** the pre-commit hook staged the whole working tree (`git add -A`), so a commit of one plugin also took unfinished edits of other plugins and untracked files. `marketplace sync --stage` now adds only what sync writes. Files listed in `manually_maintained` are left to you.
+- **Changed:** a commit that takes only part of a plugin's source changes (manifest, `commands/`, `agents/`, `scripts/`), or only part of the canonical marketplace, is rejected with the list of files to stage or stash. Output is generated from the working tree and would not match the commit. When none of the plugin's source changes are staged, its output just stays out of the commit.
+- **Breaking:** sync no longer deletes `plugins/<name>/` when its marketplace entry is gone. A renamed entry used to erase the directory together with files git does not track. Sync now fails and changes nothing; restore the entry, or delete the directory yourself.
+- **Breaking:** when a plugin fails to convert, sync writes neither marketplace nor the marketplace state. The failure used to be saved, so the next unrelated commit published that plugin as `NOT_AVAILABLE` and its `manually_maintained` list was lost. `marketplace attach` follows the same rule and no longer clears `manually_maintained` of a plugin that is already attached. Review-required plugins are still published as `NOT_AVAILABLE`.
+- **Fixed:** a failed sync no longer turns symlinks inside the plugin into regular files, and a dangling symlink no longer breaks the hook. If putting the files back fails, the snapshot is kept and its path is printed.
+- **Fixed:** plugin snapshots are removed from the temp directory after every sync. Earlier versions left one copy per plugin per run; delete old `plugin-cross-port-snapshot-*` directories by hand.
+- **Changed:** repository copies made by `check` and the hook skip `node_modules`.
+- **Added:** `marketplace check` fails when a version in the Claude Code marketplace differs from the plugin's `plugin.json`, Claude Code-only plugins included.
 
 ### 0.13.3
 - **Fixed:** `/install-hook` called with more than one word (free text around the path, or a path with a space) wrote a broken hook: Claude Code replaced `$1` in the hook text with the second word, so every plugin sync ran on that word instead of the plugin. The hook now uses `$*`, which Claude Code leaves alone. If you installed the hook that way, run `/install-hook` again.

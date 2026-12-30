@@ -55,6 +55,6 @@ Bash: cd "$(git rev-parse --show-toplevel)" && grep -rn "{new_version}" plugins/
 ## Step 6: Commit + push
 
 ```yaml
-Bash: cd "$(git rev-parse --show-toplevel)" && git add plugins/{plugin_name}/ README.md CLAUDE.md .claude-plugin/marketplace.json scripts/ && git commit -m "feat({plugin_name}): v{new_version} — {1-line summary}"
+Bash: cd "$(git rev-parse --show-toplevel)" && git add plugins/{plugin_name}/ README.md CLAUDE.md .claude-plugin/marketplace.json scripts/ tests/ && git commit -m "feat({plugin_name}): v{new_version} — {1-line summary}"
 Bash: cd "$(git rev-parse --show-toplevel)" && git push
 ```
