@@ -188,8 +188,8 @@ describe("archive / restore / delete", () => {
 
   it("archive and restore report a status that could not be saved", async () => {
     await fs.chmod(path.join(vault, "alpha", "!Project Dashboard.md"), 0o000);
-    await expect(archiveProject(vault, { project: "alpha" })).rejects.toThrow(/EACCES/);
-    await expect(restoreProject(vault, { project: "alpha" })).rejects.toThrow(/EACCES/);
+    await expect(archiveProject(vault, { project: "alpha" })).rejects.toThrow(/Moved to .*_archive\/alpha".*EACCES/);
+    await expect(restoreProject(vault, { project: "alpha" })).rejects.toThrow(/Moved to .*vault\/alpha".*EACCES/);
   });
 
   it("archive and restore work without a dashboard", async () => {
