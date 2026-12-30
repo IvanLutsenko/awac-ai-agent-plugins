@@ -2,7 +2,7 @@
 
 Multi-agent code review with CodeRabbit CLI integration.
 
-**Version:** 1.29.0
+**Version:** 1.30.0
 
 ---
 
@@ -441,6 +441,13 @@ Every finding includes file path and line number:
 ---
 
 ## Changelog
+
+### 1.30.0
+
+- `/review-stats` says what each finding led to, by signs on the forge: `fixed` (the commented line
+  changed afterwards, or a reply names a later commit of the PR/MR) and `ticket` (a reply names an issue
+  key that is not the PR/MR's own). Both are in the text report and, as `outcome` on every thread record, in `--json`; a thread on
+  no line with neither sign is `unknown` and belongs in no share.
 
 ### 1.29.0
 

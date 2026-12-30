@@ -18,7 +18,12 @@ Every number is a count of threads, never of reactions:
 - `rejected` — more 👎 than 👍; the script lists these threads with their links;
 - `ignored` — the PR/MR is merged and the thread got no resolution, no reply and no reaction of any kind
   from anyone but its poster (on GitHub the poster's own reply still counts as a reply);
-- `unrated` — no 👍 or 👎 at all.
+- `unrated` — no 👍 or 👎 at all;
+- `fixed` — signs that the finding led to a code change: the forge no longer finds the commented line
+  at the head of the PR/MR, or someone other than the poster replied naming a commit of that PR/MR made
+  after the thread;
+- `ticket` — not fixed, and such a reply names an issue key (`PROJ-123`) that is neither the PR/MR's own
+  (title, branch, description) nor already in the finding: a sign the work moved to another ticket.
 
 Run from a clone of the repository. No `--since` in the arguments → the first day of the previous
 month (`date` gives it; say which date you took).
@@ -72,7 +77,12 @@ Say these limits with the numbers, once:
 - a thread its poster edited on the forge, adding text after the hidden marker, is not counted;
 - "resolved" is the forge's flag: it says the thread was closed, not that the finding was right;
 - "ignored" is counted only on merged PRs/MRs; an open thread on an open one is still waiting;
-- a 👍 and a 👎 on one thread cancel out: it is neither useful nor rejected.
+- a 👍 and a 👎 on one thread cancel out: it is neither useful nor rejected;
+- `fixed` and `ticket` are signs read off the forge; nobody reads the replies, and they err both ways.
+  Missed: a fix on another line that no reply named a commit for, a named commit that a later rebase
+  replaced. Counted wrongly: a line that moved or changed for another reason, a reply that names a new
+  commit or another ticket while refusing the finding. Read them on merged PRs/MRs (`--merged`); on one
+  still in review the answer may yet change.
 
 A PR/MR the forge failed to return is skipped: the output ends with `INCOMPLETE:` naming each one (with
 `--json`, they are the `unread` array, and the repository is the `forge`, `host` and `repo` fields), and
