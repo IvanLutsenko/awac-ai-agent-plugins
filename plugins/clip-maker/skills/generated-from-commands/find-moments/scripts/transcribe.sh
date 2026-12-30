@@ -1,6 +1,7 @@
 #!/bin/bash
 # transcribe.sh — transcribe video using whisper (local or API)
 # Usage: transcribe.sh <video_path> <output_dir> [--api] [--language ru] [--prompt "terms"]
+# Writes <output_dir>/<video_name>_transcript.json
 
 set -euo pipefail
 
@@ -21,8 +22,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-AUDIO_PATH="${OUTPUT_DIR}/audio.wav"
-TRANSCRIPT_PATH="${OUTPUT_DIR}/transcript.json"
+# The output folder is the user's: intermediate files stay out of it.
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p -- "$OUTPUT_DIR"
+VIDEO_NAME="${VIDEO_PATH##*/}"
+AUDIO_PATH="${WORK}/audio.wav"
+TRANSCRIPT_PATH="${OUTPUT_DIR}/${VIDEO_NAME%.*}_transcript.json"
 
 # Extract audio
 echo "Extracting audio from video..."
@@ -37,7 +43,7 @@ if $USE_API; then
 
   if [[ $FILE_SIZE -gt $MAX_SIZE ]]; then
     echo "Audio file >25MB, compressing to mp3 for API..."
-    MP3_PATH="${OUTPUT_DIR}/audio.mp3"
+    MP3_PATH="${WORK}/audio.mp3"
     ffmpeg -y -i "$AUDIO_PATH" -codec:a libmp3lame -b:a 64k "$MP3_PATH" 2>/dev/null
     UPLOAD_PATH="$MP3_PATH"
   else
@@ -46,7 +52,7 @@ if $USE_API; then
 
   PROMPT_ARGS=()
   if [[ -n "$PROMPT" ]]; then
-    PROMPT_ARGS=(-F "prompt=$PROMPT")
+    PROMPT_ARGS=(--form-string "prompt=$PROMPT")
   fi
 
   RESPONSE=$(curl -sS https://api.openai.com/v1/audio/transcriptions \
@@ -56,7 +62,7 @@ if $USE_API; then
     -F response_format="verbose_json" \
     -F timestamp_granularities[]="segment" \
     -F language="$LANGUAGE" \
-    "${PROMPT_ARGS[@]}")
+    ${PROMPT_ARGS[@]+"${PROMPT_ARGS[@]}"})  # bash 3.2 under set -u treats an empty array as unbound
 
   # Convert API response to our format: [{start, end, text}, ...]
   echo "$RESPONSE" | python3 -c "
@@ -75,7 +81,8 @@ if not segments:
     print('Whisper API returned no segments', file=sys.stderr)
     sys.exit(1)
 json.dump(segments, sys.stdout, ensure_ascii=False, indent=2)
-" > "$TRANSCRIPT_PATH"
+" > "$WORK/transcript.json"
+  mv "$WORK/transcript.json" "$TRANSCRIPT_PATH"  # an API error must not empty an earlier transcript
 
 else
   echo "Transcribing locally with whisper (model: large-v3)..."
@@ -91,12 +98,12 @@ else
       --model large-v3 \
       --language "$LANGUAGE" \
       --output_format json \
-      --output_dir "$OUTPUT_DIR" \
-      "${PROMPT_ARGS[@]}" \
+      --output_dir "$WORK" \
+      ${PROMPT_ARGS[@]+"${PROMPT_ARGS[@]}"} \
       2>/dev/null
 
     # Whisper CLI outputs audio.json, convert to our format
-    WHISPER_JSON="${OUTPUT_DIR}/audio.json"
+    WHISPER_JSON="${WORK}/audio.json"
     WHISPER_JSON="$WHISPER_JSON" TRANSCRIPT_PATH="$TRANSCRIPT_PATH" python3 -c "
 import json
 import os
@@ -124,9 +131,6 @@ with open(os.environ['TRANSCRIPT_PATH'], 'w') as f:
 "
   fi
 fi
-
-# Cleanup intermediate files
-rm -f "$AUDIO_PATH" "${OUTPUT_DIR}/audio.mp3" "${OUTPUT_DIR}/audio.json"
 
 SEGMENT_COUNT=$(TRANSCRIPT_PATH="$TRANSCRIPT_PATH" python3 -c "import json, os; print(len(json.load(open(os.environ['TRANSCRIPT_PATH']))))")
 echo "Transcription complete: $SEGMENT_COUNT segments → $TRANSCRIPT_PATH"

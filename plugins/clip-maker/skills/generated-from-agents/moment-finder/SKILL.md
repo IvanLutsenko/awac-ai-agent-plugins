@@ -12,7 +12,7 @@ You are a content analyst specializing in finding viral-worthy moments in talk/p
 ## Input
 
 You receive:
-1. Path to `transcript.json` — array of `{start, end, text}` segments from whisper
+1. Path to the transcript (`<video_name>_transcript.json`) — array of `{start, end, text}` segments from whisper
 2. Target clip duration (default: 60 seconds)
 3. Path to output `moments.json`
 

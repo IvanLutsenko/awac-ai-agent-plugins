@@ -5,16 +5,18 @@
 
 set -euo pipefail
 
+PYTHON=(python3)
 if ! python3 -c "from PIL import ImageFont" 2>/dev/null; then
-  echo "Pillow missing, run install-deps.sh" >&2
-  exit 1
+  command -v uv &>/dev/null || { echo "Pillow missing, run install-deps.sh" >&2; exit 1; }
+  PYTHON=(uv run --no-project --with Pillow python3)
 fi
 
 export MOMENTS_JSON="$1"
 export TRANSCRIPT_JSON="$2"
 export CLIPS_DIR="$3"
 
-python3 -c "
+# A quoted heredoc: inside python3 -c "..." the first double quote of the code ends the string.
+"${PYTHON[@]}" - <<'PY'
 import json, subprocess, os
 from PIL import Image, ImageDraw, ImageFont
 
@@ -90,17 +92,16 @@ for i, moment in enumerate(moments):
         raise SystemExit(f'Clip {moment_id}: invalid frame rate {fps_str}')
     fps = fps_num / fps_den
 
-    # Save original for audio
-    tmp_path = clip_path + '.orig.mp4'
-    os.rename(clip_path, tmp_path)
+    # The clip is replaced only by a finished file.
+    out_path = clip_path + '.subtitled.mp4'
 
     decoder = subprocess.Popen(
-        ['ffmpeg', '-i', tmp_path, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-v', 'quiet', '-'],
+        ['ffmpeg', '-i', clip_path, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-v', 'error', '-'],
         stdout=subprocess.PIPE)
     encoder = subprocess.Popen([
         'ffmpeg', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(fps),
-        '-i', '-', '-i', tmp_path, '-map', '0:v', '-map', '1:a',
-        '-c:v', 'libx264', '-crf', '23', '-preset', 'fast', '-c:a', 'copy', '-v', 'quiet', clip_path
+        '-i', '-', '-i', clip_path, '-map', '0:v', '-map', '1:a?',
+        '-c:v', 'libx264', '-crf', '23', '-preset', 'fast', '-c:a', 'copy', '-v', 'error', out_path
     ], stdin=subprocess.PIPE)
 
     frame_size = W * H * 3
@@ -158,14 +159,23 @@ for i, moment in enumerate(moments):
 
             raw = img.tobytes()
 
-        encoder.stdin.write(raw)
+        try:
+            encoder.stdin.write(raw)
+        except BrokenPipeError:  # the encoder died, its exit code is checked below
+            break
 
     decoder.stdout.close()
-    encoder.stdin.close()
-    decoder.wait()
-    encoder.wait()
-    os.remove(tmp_path)
+    try:
+        encoder.stdin.close()
+    except BrokenPipeError:
+        pass
+    codes = decoder.wait(), encoder.wait()
+    if any(codes):
+        if os.path.exists(out_path):
+            os.remove(out_path)
+        raise SystemExit(f'Clip {moment_id}: ffmpeg failed (decoder {codes[0]}, encoder {codes[1]}), the clip is left without subtitles')
+    os.replace(out_path, clip_path)
     print(f'Clip {moment_id}: subtitles burned ({len(clip_segments)} segments)')
 
 print('All subtitles burned.')
-"
+PY

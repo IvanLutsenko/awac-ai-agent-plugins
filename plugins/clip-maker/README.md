@@ -18,7 +18,8 @@ codex plugin add clip-maker@awac-ai-agent-plugins
 
 Dependencies (auto-installed on first run):
 - `ffmpeg` (via brew)
-- `openai-whisper` (via `uv pip`, fallback: `pip3`)
+- `openai-whisper` (via `uv tool install`, fallback: `pip3`)
+- `Pillow` for subtitles (run through `uv`, fallback: `pip3`)
 
 ## Quick Start
 
@@ -28,12 +29,19 @@ Dependencies (auto-installed on first run):
 /clip-maker ~/Downloads/my-talk.mp4 --no-subtitles      # Without subtitles
 /clip-maker ~/Downloads/my-talk.mp4 --api               # Use OpenAI Whisper API
 /transcribe ~/Downloads/my-talk.mp4                      # Only transcribe
-/find-moments ~/Downloads/transcript.json                # Only find moments
+/find-moments ~/Downloads/my-talk_transcript.json        # Only find moments
 ```
 
 ## Status
 
-**Version:** 1.3.2 | **Status:** Beta
+**Version:** 1.3.3 | **Status:** Beta
+
+**What's New in 1.3.3:**
+- Subtitles work again: `burn-subtitles.sh` failed on every run because of a double quote inside `python3 -c "..."`. A clip without sound no longer fails, and when ffmpeg fails the cut clip stays as it was instead of being deleted.
+- Transcription works without `--prompt` on the stock macOS bash 3.2.
+- Intermediate audio goes to a temporary folder. Before, a finished run deleted `audio.wav`, `audio.mp3` and `audio.json` from the output folder, even if they were yours. An error from the Whisper API no longer empties an earlier transcript.
+- The transcript is now `<video_name>_transcript.json`, as `/transcribe` always promised, so videos with different names in one folder no longer overwrite each other's transcript.
+- `install-deps.sh` works with `uv` outside a venv: whisper and yt-dlp are installed as uv tools, Pillow runs through `uv run`.
 
 **What's New in 1.3.2:**
 - Codex: the generated skills are rebuilt by the current converter. Helper scripts now ship inside each skill and are called as `<this skill directory>/scripts/...`, not through repo-relative `plugins/clip-maker/scripts/...` paths that do not exist once the plugin is installed. Command skills end with a `## Codex differences` note. Claude Code behaviour is unchanged.
@@ -75,7 +83,7 @@ Full pipeline: video → transcribe → find moments → crop → cut → subtit
 - `clip_01.mp4`, `clip_02.mp4`, ... — vertical 1080x1920 clips
 - `copy.md` — social media descriptions (YouTube Shorts, Reels, TikTok)
 - `manifest.json` — metadata for all clips
-- `transcript.json` — full transcript (for reference)
+- `{video_name}_transcript.json` — full transcript (for reference)
 - `moments.json` — selected moments (for reference)
 
 ### `/transcribe <video> [--api] [--language ru]`
@@ -90,7 +98,7 @@ Find interesting moments in a transcript or video.
 
 ```
 1. install-deps.sh     → check/install ffmpeg + whisper
-2. transcribe.sh       → video → transcript.json
+2. transcribe.sh       → video → <video_name>_transcript.json
 3. moment-finder agent → transcript → moments (opus)
    ↓ (manual selection unless --auto)
 4. extract-frames.sh   → moments → PNG frames

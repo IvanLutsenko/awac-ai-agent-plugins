@@ -16,6 +16,12 @@ done
 
 errors=0
 
+# `uv pip install` needs a venv; a uv tool gets its own and puts the command on PATH.
+uv_tool() {
+  uv tool install "$1" || { echo -e "${RED}✗${NC} Failed to install $1"; return 1; }
+  command -v "$2" &>/dev/null || { echo -e "${RED}✗${NC} $2 is installed but not found: add $(uv tool dir --bin) to PATH"; return 1; }
+}
+
 # ffmpeg
 if command -v ffmpeg &>/dev/null; then
   echo -e "${GREEN}✓${NC} ffmpeg found: $(ffmpeg -version 2>&1 | head -1)"
@@ -38,11 +44,11 @@ if ! $check_api; then
   else
     echo -e "${YELLOW}⟳${NC} Installing openai-whisper..."
     if command -v uv &>/dev/null; then
-      uv pip install openai-whisper
+      uv_tool openai-whisper whisper || errors=$((errors + 1))
     elif command -v pip3 &>/dev/null; then
       pip3 install openai-whisper
     else
-      echo -e "${RED}✗${NC} uv/pip3 not found. Install whisper manually: uv pip install openai-whisper"
+      echo -e "${RED}✗${NC} uv/pip3 not found. Install whisper manually: uv tool install openai-whisper"
       errors=$((errors + 1))
     fi
   fi
@@ -56,7 +62,7 @@ else
   if command -v brew &>/dev/null; then
     brew install yt-dlp
   elif command -v uv &>/dev/null; then
-    uv pip install yt-dlp
+    uv_tool yt-dlp yt-dlp || errors=$((errors + 1))
   elif command -v pip3 &>/dev/null; then
     pip3 install yt-dlp
   else
@@ -71,8 +77,9 @@ if python3 -c "from PIL import ImageFont" 2>/dev/null; then
 else
   echo -e "${YELLOW}⟳${NC} Installing Pillow..."
   if command -v uv &>/dev/null; then
-    uv pip install Pillow || {
-      echo -e "${RED}✗${NC} Failed to install Pillow. Install manually: uv pip install Pillow"
+    # burn-subtitles.sh runs it the same way, so there is nothing to install into python3.
+    uv run --no-project --with Pillow python3 -c "from PIL import ImageFont" || {
+      echo -e "${RED}✗${NC} uv could not run Pillow"
       errors=$((errors + 1))
     }
   elif command -v pip3 &>/dev/null; then
@@ -81,7 +88,7 @@ else
       errors=$((errors + 1))
     }
   else
-    echo -e "${RED}✗${NC} uv/pip3 not found. Install Pillow manually: uv pip install Pillow"
+    echo -e "${RED}✗${NC} uv/pip3 not found. Install uv: brew install uv"
     errors=$((errors + 1))
   fi
 fi

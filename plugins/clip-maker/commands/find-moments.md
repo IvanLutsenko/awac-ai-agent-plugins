@@ -12,7 +12,7 @@ Analyze a transcript (or video) to find the most engaging moments for vertical c
 
 Parse `$ARGUMENTS` for:
 - `<path>` — **required**, path to either:
-  - `transcript.json` — pre-existing transcript
+  - `<video_name>_transcript.json` — pre-existing transcript
   - video file (`.mp4`, `.mov`, `.avi`, etc.) — will transcribe first
 - `--duration N` — target moment duration in seconds (default: 60)
 
@@ -27,6 +27,7 @@ Check the file extension:
   bash ${CLAUDE_PLUGIN_ROOT}/scripts/install-deps.sh
   bash ${CLAUDE_PLUGIN_ROOT}/scripts/transcribe.sh "<video_path>" "<output_dir>"
   ```
+  It writes `<output_dir>/<video_name>_transcript.json`.
 
 ### 2. Find moments
 

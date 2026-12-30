@@ -54,7 +54,7 @@
     },
     {
       "name": "clip-maker",
-      "version": "1.3.2",
+      "version": "1.3.3",
       "description": "Automated vertical clip creator for talks: whisper + Claude (moments + smart crop) + ffmpeg, with safer script argument handling and error reporting",
       "source": "./plugins/clip-maker",
       "author": {

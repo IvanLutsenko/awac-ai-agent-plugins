@@ -414,10 +414,10 @@ Automated vertical clip creator for talks and presentations. Whisper + Claude + 
 /clip-maker ~/Downloads/my-talk.mp4           # Full pipeline
 /clip-maker ~/Downloads/my-talk.mp4 --auto    # Auto mode
 /transcribe ~/Downloads/my-talk.mp4            # Only transcribe
-/find-moments ~/Downloads/transcript.json      # Only find moments
+/find-moments ~/Downloads/my-talk_transcript.json  # Only find moments
 ```
 
-**Status:** 🔨 Beta | **Version:** 1.3.2
+**Status:** 🔨 Beta | **Version:** 1.3.3
 
 **Features:**
 - Whisper transcription (local or API)
@@ -426,6 +426,11 @@ Automated vertical clip creator for talks and presentations. Whisper + Claude + 
 - ffmpeg vertical clip cutting (9:16)
 - Auto-subtitles from transcript
 - Social media copy generation (Shorts/Reels/TikTok)
+
+**What's New in 1.3.3:**
+- Subtitles and transcription work again: the subtitle step failed on every run, transcription without `--prompt` failed on the stock macOS bash 3.2, `install-deps.sh` failed with `uv` outside a venv.
+- Your files are safe: a finished transcription no longer deletes `audio.wav`, `audio.mp3` and `audio.json` from the output folder, a failed ffmpeg leaves the cut clip as it was.
+- The transcript is named after the video: `<video_name>_transcript.json`.
 
 **What's New in 1.3.2:**
 - Codex: the generated skills are rebuilt by the current converter. Helper scripts now ship inside each skill and are called as `<this skill directory>/scripts/...`, not through repo-relative `plugins/clip-maker/scripts/...` paths that do not exist once the plugin is installed. Command skills end with a `## Codex differences` note. Claude Code behaviour is unchanged.

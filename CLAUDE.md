@@ -6,7 +6,7 @@
 - **obsidian-tracker** (v4.5.5) — Project tracking, task management, session logging via Obsidian
 - **locale-notifications** (v2.0.1) — macOS notifications in system language
 - **combined-review** (v1.29.0) — Multi-agent code review + CodeRabbit CLI; GitHub PR + GitLab MR with inline resolvable threads on both; `/rereview` verifies threads + reviews new code + resolves + approves on both; `/review-sweep` and `/author-sweep` go over every open PR/MR you review or authored; all five agents on every review, no per-agent switches; opt-in Agent 8 checks the diff against the Jira ticket and its parents (`/review-config tracker`); `/review-stats` counts posted threads, resolved share and 👍/👎 by source agent; `/review-config` for language/model/CodeRabbit/second vendor/voice/feedback/localization/accessibility/rules
-- **clip-maker** (v1.3.2) — Automated vertical clip creator (whisper + Claude + ffmpeg)
+- **clip-maker** (v1.3.3) — Automated vertical clip creator (whisper + Claude + ffmpeg)
 - **drawbridge** (v0.1.3) — Bridge briefs to image-gen web UIs (Gemini/ChatGPT/Grok/Midjourney), per-target prompt tuning
 - **plugin-cross-port** (v0.13.3) — Bidirectional CC ↔ Codex plugin conversion (agents → standalone Codex skills)
 - **nyan-progress** (v0.1.1) — Nyan Cat + full-width rainbow over the turn spinner (mod: function hooks); `/nyan gif|pixel|dots`

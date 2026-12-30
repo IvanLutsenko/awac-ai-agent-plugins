@@ -58,7 +58,7 @@ Create output directory next to the video: `{video_dir}/{video_name}_clips/`
 bash <this skill directory>/scripts/transcribe.sh "<video_path>" "<output_dir>" [--api] [--language LANG] [--prompt "terms"]
 ```
 
-This produces `<output_dir>/transcript.json`.
+This produces `<output_dir>/<video_name>_transcript.json`.
 
 ### Step 5: Find interesting moments
 
@@ -68,7 +68,7 @@ Launch the `moment-finder` agent:
 Agent(subagent_type="clip-maker:moment-finder", model="opus", prompt="
 Analyze the transcript and find the most engaging moments for vertical clips.
 
-- Transcript path: <output_dir>/transcript.json
+- Transcript path: <output_dir>/<video_name>_transcript.json
 - Target clip duration: <duration> seconds
 - Output path: <output_dir>/moments.json
 
@@ -117,7 +117,7 @@ bash <this skill directory>/scripts/cut-clip.sh "<video_path>" "<output_dir>/mom
 ### Step 10: Burn subtitles (unless --no-subtitles)
 
 ```bash
-bash <this skill directory>/scripts/burn-subtitles.sh "<output_dir>/moments.json" "<output_dir>/transcript.json" "<output_dir>"
+bash <this skill directory>/scripts/burn-subtitles.sh "<output_dir>/moments.json" "<output_dir>/<video_name>_transcript.json" "<output_dir>"
 ```
 
 ### Step 11: Generate social media copy (unless --no-copy)
@@ -165,6 +165,6 @@ Report final summary:
 
 Remove intermediate files:
 - `<output_dir>/frames/` directory
-- `<output_dir>/transcript.json` — keep (useful reference)
+- `<output_dir>/<video_name>_transcript.json` — keep (useful reference)
 - `<output_dir>/moments.json` — keep (useful reference)
 - `<output_dir>/crop_coords.json` — remove
