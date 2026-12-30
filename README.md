@@ -16,7 +16,6 @@ Custom AI agent plugins by Ivan Lutsenko
     - [Plugin Cross Port](#plugin-cross-port) — Claude Code ↔ Codex plugin conversion
     - [Push Gate](#push-gate) — confirm every `git push` the model runs (mod)
   - [Environment & media](#environment--media)
-    - [Auto Theme](#auto-theme) — Claude Code and Codex theme follows macOS light/dark
     - [Locale Notifications](#locale-notifications) — macOS notifications in your system language
     - [Drawbridge](#drawbridge) — target-tuned prompts for image-gen web UIs
     - [Clip Maker](#clip-maker) — vertical clips from talk recordings
@@ -336,32 +335,6 @@ Asks before every `git push` the model runs, in Claude Code's own question dialo
 
 
 ### Environment & media
-
-#### Auto Theme
-
-Syncs Claude Code **and Codex** themes with macOS system appearance (light/dark) on every prompt. Bundles custom `gruvbox-light` / `sunset-drive` themes.
-
-📚 **[Full Documentation](plugins/auto-theme/README.md)**
-
-**Installation:**
-```bash
-/plugin install auto-theme
-```
-
-**Status:** ✅ Production Ready | **Version:** 1.1.3
-
-**What's New in 1.1.3:**
-- Codex: the `sync-theme` skill finds its script. It fell back to `${CODEX_PLUGIN_ROOT}`, which Codex does not set, so the command became `bash /sync-theme.sh`. The fallback is now the skill's own directory.
-
-**How it works:**
-- Hooks into `UserPromptSubmit` — checks macOS appearance on every message
-- Detects dark/light via `defaults read -g AppleInterfaceStyle`
-- Claude Code: sets `theme` in `~/.claude/settings.json` (+ `~/.claude.json` mirror)
-- Codex: sets `[tui] theme` in `~/.codex/config.toml` (register the hook once in `~/.codex/hooks.json`)
-- Idempotent — no write when the theme already matches
-
-
----
 
 #### Locale Notifications
 

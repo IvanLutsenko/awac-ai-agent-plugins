@@ -36,11 +36,6 @@
       "source_of_truth": "claude-code",
       "status": "synced"
     },
-    "auto-theme": {
-      "path": "plugins/auto-theme",
-      "source_of_truth": "claude-code",
-      "status": "synced"
-    },
     "talk-deck": {
       "path": "plugins/talk-deck",
       "source_of_truth": "claude-code",
