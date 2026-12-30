@@ -6,10 +6,10 @@
 
 ## Problem
 
-Three issues observed when running `/combined-review:review DBANK-2201 release` from a working tree on `feature/CPT-4038`:
+Three issues observed when running `/combined-review:review PROJ-101 release` from a working tree on `feature/PROJ-202`:
 
 1. **Permissions** — every `Bash(...)` call from the orchestrator command and from each of the four subagents triggered a manual approval prompt. The command's `allowed-tools` covered only a subset of what runs (`gh`, `git`, `coderabbit`, `cr`, `curl`, `which`); calls like `wc -l`, `tail -200`, `grep`, `find` fell through. Agents had no `tools:` field at all → every tool call needed approval.
-2. **CodeRabbit failure** — CodeRabbit aborted with `Too many files (1025)` because the CLI reviews the working tree against `--base <target>`, but the working tree was on `feature/CPT-4038`, not on the requested source `DBANK-2201`. The CLI ended up reviewing `CPT-4038...release` (the entire long-lived diff) instead of `DBANK-2201...release`.
+2. **CodeRabbit failure** — CodeRabbit aborted with `Too many files` because the CLI reviews the working tree against `--base <target>`, but the working tree was on `feature/PROJ-202`, not on the requested source `PROJ-101`. The CLI ended up reviewing `PROJ-202...release` (the entire long-lived diff) instead of `PROJ-101...release`.
 3. **Language inconsistency** — the language config (`system | en | ru | uk`, added in v1.1.0) translates only the final report. Agents return findings in English; orchestrator translates them in Step 6. Two-pass translation creates inconsistency and burns tokens.
 
 ## Solution overview
@@ -105,7 +105,7 @@ fi
 - **`git worktree add` fails** (e.g. `origin/<source>` not fetched): print a one-line skip message; do not abort the whole review — the four agents still produce their report.
 - **Cleanup fails**: not critical — temp dir is in `/tmp` and gets cleaned by the OS.
 - **Source branch only exists locally** (no `origin/<source>`): `git worktree add` will fail; the skip message is acceptable. Improvement deferred.
-- **Disk usage**: ~50–100 MB ephemeral for sberbankfinance0-sized repos. Acceptable.
+- **Disk usage**: ~50–100 MB ephemeral for example-app-sized repos. Acceptable.
 - **Time cost**: 3–10 s for `git worktree add` on large repos.
 
 ### Why not B1 (stash + checkout)?
@@ -169,8 +169,8 @@ No new files. No removed files.
 
 Manual smoke tests after implementation:
 
-1. **Permissions** — run `/combined-review:review` (uncommitted changes mode) on `sberbankfinance0` with a small diff. Expected: no manual approvals for routine `git`, `grep`, `find`, `wc`, `tail` calls. CodeRabbit and agents finish without prompts.
-2. **CodeRabbit worktree** — repro the original case: from working tree on `feature/CPT-4038`, run `/combined-review:review DBANK-2201 release`. Expected: temp worktree created, CodeRabbit completes against `DBANK-2201...release` (~12 files, not ~1025). Worktree removed at end.
+1. **Permissions** — run `/combined-review:review` (uncommitted changes mode) on `example-app` with a small diff. Expected: no manual approvals for routine `git`, `grep`, `find`, `wc`, `tail` calls. CodeRabbit and agents finish without prompts.
+2. **CodeRabbit worktree** — repro the original case: from working tree on `feature/PROJ-202`, run `/combined-review:review PROJ-101 release`. Expected: temp worktree created, CodeRabbit completes against `PROJ-101...release` (only the files of that branch). Worktree removed at end.
 3. **Language ru** — with `.claude/combined-review.local.md` containing `language: ru`, run review on a small diff. Expected: agent findings come in Russian; final report fully in Russian; no "Critical / Findings / Tests" English headers.
 4. **Language en** — same with `language: en`. Expected: report in English (existing behavior preserved).
 5. **Worktree skip** — manually delete `origin/<source>` ref locally, rerun. Expected: clean skip message, agents still produce their report.

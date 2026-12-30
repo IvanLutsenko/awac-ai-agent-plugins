@@ -1,168 +1,141 @@
-# Отчёт по крашу CPT-3869 (issue 3d51ee648eac0b257dc8171bb7ada514)
+# Отчёт по крашу PROJ-101 (issue 00000000000000000000000000000101)
 
 ## Detailed Analysis
 
-### Краш: IllegalStateException — translucent activity + fixed orientation на Android 8.0
+### Краш: InflateException — векторная иконка в android:src на Android 6.0
 
 **Базовая информация:**
-- Exception: `java.lang.IllegalStateException: Only fullscreen opaque activities can request orientation`
-- Затронутые пользователи: 1 пользователь, 1 событие (eventTime 2026-04-03)
-- Версии: firstSeen 1.57.0 — lastSeen 1.58.1 (build 168)
-- Android API: 26 (Android 8.0.0) — баг исключительно этой версии (AOSP issue 68454016)
-- Устройство: Samsung Galaxy S7 (SM-G930L), ARM64
-- Компонент: UI / Activity lifecycle (HostActivity старт)
+- Exception: `android.view.InflateException: Binary XML file line #12: Error inflating class ImageView`
+- Затронутые пользователи: 3 пользователя, 4 события
+- Версии: firstSeen 7.1.0 — lastSeen 7.2.0 (build 720)
+- Android API: 23 (Android 6.0) — на API 24+ не воспроизводится
+- Устройство: Example Phone 6, ARM64
+- Компонент: UI / список заказов (OrderListFragment)
 
 ### Анализ stack trace
 
 ```
-Caused by: java.lang.IllegalStateException: Only fullscreen opaque activities can request orientation
-  at android.app.Activity.onCreate(Activity.java:1038)
-  at androidx.core.app.ComponentActivity.onCreate(...)
-  at androidx.activity.ComponentActivity.onCreate(...)
-  at androidx.fragment.app.FragmentActivity.onCreate(...)
-  at HostActivity.onCreate(HostActivity.kt:152)
+Caused by: android.content.res.Resources$NotFoundException: File res/drawable/ic_badge.xml from drawable resource ID
+  at android.content.res.Resources.loadDrawable(Resources.java:2620)
+  at android.widget.ImageView.<init>(ImageView.java:145)
+  at android.view.LayoutInflater.createView(LayoutInflater.java:645)
+  at com.example.shop.orders.OrderListFragment.onCreateView(OrderListFragment.kt:31)
 ```
 
-Строка 152 — атрибуция Crashlytics к первой строке метода. Реальный source — `super.onCreate(savedInstanceState)` на строке 108. Внутри `Activity.onCreate` Android 8.0 проверяет: translucent тема + фиксированная ориентация → `IllegalStateException`.
+Строка 31 — вызов `inflate`. Источник — `item_order.xml`, строка 12: градиент внутри вектора система понимает только с API 24.
 
 ### Проверенные файлы
 
-- `core/activities/host-activity/src/main/java/kz/berekebank/business/core/activities/host_activity/HostActivity.kt` — onCreate, строки 105-168
-- `app/src/main/AndroidManifest.xml` — строки 134-139 (декларация HostActivity)
-- `core/uikit/src/main/res/values/styles.xml` — строки 14-22 (AppTheme)
+- `feature/orders/src/main/java/com/example/shop/orders/OrderListFragment.kt` — onCreateView, строки 25-40
+- `feature/orders/src/main/res/layout/item_order.xml` — строки 8-16 (иконка заказа)
+- `feature/orders/src/main/res/drawable/ic_badge.xml` — строки 1-20 (вектор с градиентом)
 
 ### Выполненные команды
 
 ```
-git blame -L 14,22 master -- core/uikit/src/main/res/values/styles.xml
-git blame -L 134,140 master -- app/src/main/AndroidManifest.xml
-git log master --oneline -10 -- core/uikit/src/main/res/values/styles.xml
-git log --all --oneline --grep="CPT-3869"
-git ls-tree master -- core/uikit/src/main/res/values-v26/styles.xml
-git ls-tree origin/master -- core/uikit/src/main/res/values-v26/styles.xml
-git merge-base --is-ancestor d8e45f985c master
+git blame -L 8,16 origin/main -- feature/orders/src/main/res/layout/item_order.xml
+git log origin/main --oneline -10 -- feature/orders/src/main/res/drawable/ic_badge.xml
+git log --all --oneline --grep="PROJ-101"
+git ls-tree origin/main -- feature/orders/src/main/res/drawable-v24/ic_badge.xml
 ```
 
-Результаты git blame (master):
-- `values/styles.xml:18-19` (windowTranslucentStatus/Navigation): `451dc1a1ce6` — ivanlutsenko, 2023-04-28
-- `AndroidManifest.xml:137` (screenOrientation="portrait"): `ea123d6c7de` — o.krasnonozhenko, 2023-09-20
-- `AndroidManifest.xml:138` (theme="@style/AppTheme"): `2fd4d5a07e8` — Beka, 2023-10-03
-- `AndroidManifest.xml:134` (HostActivity name): `dcf3bf6f4ee` — Ivan Lutsenko, 2025-01-09 (CPT-1694)
+Результаты git blame (origin/main):
+- `item_order.xml:12` (android:src): `a1a1a1a1a1` — Jane Doe, 2020-02-03
+- `ic_badge.xml:5` (gradient): `b2b2b2b2b2` — John Smith, 2020-04-05 (PROJ-77)
 
 ### Root cause
 
-AOSP issue 68454016: на API 26 (только Android 8.0) `Activity.onCreate()` бросает `IllegalStateException` если у активити translucent-тема и фиксированная ориентация. На API 27+ проверку убрали.
+Система до API 24 не умеет разбирать `<gradient>` внутри `<vector>` и бросает `Resources$NotFoundException`. Разметка грузит иконку через `android:src`, то есть системным загрузчиком, а не через AppCompat.
 
-В проекте конфликт двух декларативных решений:
-1. Translucent-флаги в `AppTheme` (2023-04, иммерсивный статус-бар).
-2. `screenOrientation="portrait"` на HostActivity (2023-09).
+Конфликт дают два изменения:
+1. Иконка подключена через `android:src` (2020-02).
+2. В иконку добавлен градиент (2020-04).
 
-Безопасно на API < 26 и API ≥ 27, крашится на API 26.
+По отдельности каждое из них безопасно, вместе они крашатся на API 23.
 
 ### Предлагаемый fix
 
-**Готовый фикс уже в `origin/master`** — commit `d8e45f985c` (Ivan Lutsenko, 2026-03-12, PR #4331 Release_1.59.0). Локальный `master` отстаёт от origin (`64cb0f6662` vs `8e1b12467f`).
+**Фикс ещё не написан**: `git log --all --grep="PROJ-101"` ничего не нашёл.
 
-Содержимое фикса — два новых файла:
+Иконку загружает AppCompat, для старых версий лежит вариант без градиента:
 
 ```xml
-<!-- Before: values/styles.xml — действует для всех API -->
-<style name="HostActivityTheme" parent="AppTheme">
-    <item name="android:windowIsTranslucent">true</item>
-    <item name="android:windowBackground">@android:color/transparent</item>
-</style>
+<!-- Before: layout/item_order.xml — системный загрузчик -->
+<ImageView
+    android:layout_width="24dp"
+    android:layout_height="24dp"
+    android:src="@drawable/ic_badge" />
 
-<!-- After: values-v26/styles.xml — только Android 8.0 -->
-<resources>
-    <style name="HostActivityTheme" parent="AppTheme">
-        <item name="android:windowIsTranslucent">false</item>
-        <item name="android:windowBackground">@android:color/white</item>
-    </style>
-</resources>
+<!-- After: layout/item_order.xml — загрузчик AppCompat -->
+<ImageView
+    android:layout_width="24dp"
+    android:layout_height="24dp"
+    app:srcCompat="@drawable/ic_badge" />
 
-<!-- After: values-v27/styles.xml — API 27+ -->
-<resources>
-    <style name="HostActivityTheme" parent="AppTheme">
-        <item name="android:windowIsTranslucent">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
-    </style>
-</resources>
+<!-- After: drawable/ic_badge.xml — без градиента, вариант с градиентом в drawable-v24 -->
+<vector android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#336699" android:pathData="M4,4h16v16h-16z" />
+</vector>
 ```
 
-API 26 получает opaque тему — конфликт исчезает. API 27+ продолжает с translucent.
+На API 23 рисуется плоская иконка, на API 24+ остаётся градиент.
 
 ### Assignee
 
-**Ivan Lutsenko** — фикс подготовлен и смержен в `origin/master`.
-- Источник: `git log --all --grep="CPT-3869"` — три коммита `fix: [CPT-3869] ...`, попавшие в `origin/master` через PR #4331.
-- Альтернативные кандидаты: o.krasnonozhenko (manifest:137), Beka (manifest:138).
+**John Smith** — добавил градиент, после которого появился краш.
+- Источник: `git blame` строки 5 в `ic_badge.xml`, коммит `b2b2b2b2b2`.
+- Альтернативный кандидат: Jane Doe (item_order.xml:12).
 
 ### Context & Prevention
 
-- **Trigger**: холодный старт на Android 8.0.0 → `super.onCreate` → системная проверка → `IllegalStateException`.
-- **Why now**: комбинация существует с октября 2023. Краш виден только на API 26 — узкая прослойка устройств (S7 на стоковой 8.0). Single-event report — статистический хвост.
+- **Trigger**: пользователь открывает список заказов на Android 6.0 → inflate строки списка → системный загрузчик вектора → `InflateException`.
+- **Why now**: градиент попал в релиз 7.1.0, раньше иконка была одноцветной. Устройств с API 23 мало, поэтому событий единицы.
 - **Prevention**:
-  1. Smoke-тест запуска на эмуляторе API 26 portrait в CI.
-  2. Чек-лист PR: новые `screenOrientation` в манифесте → требуется `values-v26/` оверрайд.
-  3. Долгосрочно — отказ от `windowTranslucentStatus/Navigation` в пользу `enableEdgeToEdge()` (уже используется в `HostActivity.onCreate:110`).
+  1. Smoke-тест списка заказов на эмуляторе API 23 в CI.
+  2. Lint-правило: векторы в разметке только через `app:srcCompat`.
 
 ---
 
 ## JIRA Brief
 
-**Crash**: IllegalStateException "Only fullscreen opaque activities can request orientation" на Android 8.0
-**Component**: app / core/uikit (manifest + theme)
-**Assignee**: Ivan Lutsenko (git log --grep=CPT-3869, git blame styles.xml:18)
+**Crash**: InflateException в списке заказов на Android 6.0
+**Component**: feature/orders (layout + drawable)
+**Assignee**: John Smith (git blame: ic_badge.xml:5)
 
-**Problem**: на Android 8.0.0 приложение крашится сразу при запуске.
+**Problem**: на Android 6.0 приложение крашится при открытии списка заказов.
 
 **Stack trace**:
 ```
-Caused by: java.lang.IllegalStateException: Only fullscreen opaque activities can request orientation
-  at android.app.Activity.onCreate(Activity.java:1038)
-  at androidx.fragment.app.FragmentActivity.onCreate(FragmentActivity.java:216)
-  at kz.berekebank.business.core.activities.host_activity.HostActivity.onCreate(HostActivity.kt:152)
+Caused by: android.content.res.Resources$NotFoundException: File res/drawable/ic_badge.xml from drawable resource ID
+  at android.content.res.Resources.loadDrawable(Resources.java:2620)
+  at android.widget.ImageView.<init>(ImageView.java:145)
+  at com.example.shop.orders.OrderListFragment.onCreateView(OrderListFragment.kt:31)
 ```
 
-**Cause**: AppTheme (`core/uikit/.../values/styles.xml:18-19`) — `windowTranslucentStatus=true` + `windowTranslucentNavigation=true`. Манифест (`app/src/main/AndroidManifest.xml:137`) — `screenOrientation="portrait"`. На API 26 (AOSP 68454016) — `IllegalStateException`.
+**Cause**: `item_order.xml:12` грузит через `android:src` вектор с градиентом (`ic_badge.xml:5`), который система понимает только с API 24.
 
-**Fix**: уже реализован — commit `d8e45f985c`, в `origin/master` через PR #4331.
+**Fix**:
 
 ```xml
-<!-- Before: только values/styles.xml, действует для всех API -->
-<style name="HostActivityTheme" parent="AppTheme">
-    <item name="android:windowIsTranslucent">true</item>
-    <item name="android:windowBackground">@android:color/transparent</item>
-</style>
+<!-- Before: layout/item_order.xml -->
+<ImageView android:src="@drawable/ic_badge" />
 
-<!-- After: values-v26/styles.xml (NEW, только Android 8.0) -->
-<resources>
-    <style name="HostActivityTheme" parent="AppTheme">
-        <item name="android:windowIsTranslucent">false</item>
-        <item name="android:windowBackground">@android:color/white</item>
-    </style>
-</resources>
-
-<!-- After: values-v27/styles.xml (NEW, API 27+) -->
-<resources>
-    <style name="HostActivityTheme" parent="AppTheme">
-        <item name="android:windowIsTranslucent">true</item>
-        <item name="android:windowBackground">@android:color/transparent</item>
-    </style>
-</resources>
+<!-- After: layout/item_order.xml -->
+<ImageView app:srcCompat="@drawable/ic_badge" />
 ```
 
 **Reproduction**:
-1. Установить APK 1.58.1 (build 168) на Samsung Galaxy S7 (SM-G930L) с Android 8.0.0 (или эмулятор API 26 portrait).
-2. Запустить приложение из launcher.
-3. Немедленный краш на холодном старте до показа UI.
+1. Установить APK 7.2.0 (build 720) на эмулятор API 23.
+2. Открыть вкладку «Заказы».
+3. Краш до показа списка.
 
-**Firebase**: https://console.firebase.google.com/project/sberbusiness-bef19/crashlytics/app/android:kz.berekebank.business.app/issues/3d51ee648eac0b257dc8171bb7ada514
+**Firebase**: https://console.firebase.google.com/project/example-project/crashlytics/app/android:com.example.shop/issues/00000000000000000000000000000101
 
 ---
 
 ## Статус тикета
 
-Фикс уже в `origin/master` (PR #4331 Release_1.59.0). Перед закрытием тикета — убедиться:
-1. Релиз 1.59.0+ выкатили в продакшен.
-2. После 1.59.0 событие 3d51ee648e... в Crashlytics не повторяется.
+Фикс не начат. Перед закрытием тикета — убедиться:
+1. Релиз с фиксом выкатили в продакшен.
+2. После него событие 00000000... в Crashlytics не повторяется.

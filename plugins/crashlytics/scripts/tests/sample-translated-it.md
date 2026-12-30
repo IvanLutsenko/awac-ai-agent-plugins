@@ -25,7 +25,7 @@ NullPointerException
 ### Comandi eseguiti
 
 ```
-git blame origin/master -- PaymentProcessor.java -L 40,50
+git blame -L 40,50 origin/master -- PaymentProcessor.java
 git log origin/master --oneline -10
 ```
 

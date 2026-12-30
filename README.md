@@ -89,13 +89,17 @@ Multi-platform crash analysis for Android & iOS with git blame forensics, code-l
 
 **Quick Start:**
 ```bash
-/crash-report ca8f7f21e3...        # Unified (auto-detects platform from config)
+/crash-report 0123456789...        # Unified (auto-detects platform from config)
 /crash-report-android               # Explicit Android
 /crash-report-ios                    # Explicit iOS
 /crash-config                       # Configure plugin settings
 ```
 
-**Status:** ✅ Production Ready | **Version:** 4.4.8
+**Status:** ✅ Production Ready | **Version:** 4.5.0
+
+**What's New in 4.5.0:**
+- Quality gate: reports without a root cause, with an unassigned TBD or with empty before/after code no longer pass; `detailed_only` and `jira_only` reports no longer fail.
+- `/crashlytics:install-permissions` adds exact calls instead of wide masks. Run it again to see which old masks to remove.
 
 **What's New in 4.4.8:**
 - Firebase MCP no longer runs out of memory in large repositories (it connected but exposed no tools): without `firebase.json` or `.firebaserc` the project directory is no longer scanned. The server exposes only the tools the plugin needs.
@@ -327,7 +331,10 @@ Asks before every `git push` the model runs, in Claude Code's own question dialo
 /plugin install push-gate
 ```
 
-**Status:** 🔨 Beta | **Version:** 0.3.0
+**Status:** 🔨 Beta | **Version:** 0.3.1
+
+**What's New in 0.3.1:**
+- Catches `git push>log`, `git -C $(…) push`, `git subtree push`, `gh repo create --push` and `codex --yolo`; warns about pushes that delete branches. The PreToolUse guard changed: update yours.
 
 **Features:**
 - Catches every spelling of a push: `bash -c`, subshells, `/usr/bin/git`, `env`/`command` prefixes, global options (`-C`, `-c`), multi-line commands; `push` in a path or a grep pattern is not a push

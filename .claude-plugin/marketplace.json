@@ -10,7 +10,7 @@
   "plugins": [
     {
       "name": "crashlytics",
-      "version": "4.4.8",
+      "version": "4.5.0",
       "description": "Multi-platform crash analysis for Android & iOS with git blame forensics, code-level fixes, and a major-pinned Firebase MCP launcher. Language-aware validator (en/ru/es/de/fr/pt/it), origin/<branch> forensics. MCP-primary fetch with REST API fallback.",
       "source": "./plugins/crashlytics",
       "author": {
@@ -110,7 +110,7 @@
     },
     {
       "name": "push-gate",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "description": "Asks before every git push the model runs, in Claude Code's own question dialog: a click confirms that one command, anything else refuses it. Pairs with a PreToolUse guard that denies every push but the confirmed call.",
       "source": "./plugins/push-gate",
       "author": {

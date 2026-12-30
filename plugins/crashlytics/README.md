@@ -2,7 +2,7 @@
 
 Crash log analysis with root cause identification, code-level fixes, and developer assignment via git blame.
 
-**Version:** 4.4.8 — Android & iOS
+**Version:** 4.5.0 — Android & iOS
 
 ---
 
@@ -70,13 +70,13 @@ gcloud services enable firebasecrashlytics.googleapis.com --project=YOUR_PROJECT
 
 ### One-time permission allowlist (recommended)
 
-After install, run once to add the plugin's read-only git/MCP calls to your settings.json — eliminates permission prompts during `/crash-report`:
+After install, run once to add the calls the plugin makes to your settings.json — eliminates permission prompts during `/crash-report`:
 
 ```bash
 /crashlytics:install-permissions
 ```
 
-The command is interactive: pick user-level (`~/.claude/settings.json`) or project-level scope, see the exact diff, confirm. Adds only read-only operations (git status/log/blame/diff/show/fetch/ls-tree, validate-report.py, MCP `crashlytics_get_*`/`firebase_get_*`/`firebase_list_*`). Never adds write/auth/destructive rules.
+The command is interactive: pick user-level (`~/.claude/settings.json`) or project-level scope, see the exact diff, confirm. Adds exact calls, not masks: `git fetch origin --quiet`, `git ls-tree`, the listing commands of the `firebase` CLI, the plugin's scripts, MCP `crashlytics_get_*`/`firebase_get_*`/`firebase_list_*`. Claude Code runs the read-only forms of `git log`, `blame` and `show` without a rule. If an older version of the plugin left wide masks such as `Bash(git branch:*)`, the command lists them so you can remove them.
 
 ---
 
@@ -85,7 +85,7 @@ The command is interactive: pick user-level (`~/.claude/settings.json`) or proje
 ### Unified command (recommended)
 
 ```bash
-/crash-report ca8f7f21e3ec633d0d1dca453409435b
+/crash-report 0123456789abcdef0123456789abcdef
 ```
 
 Auto-detects platform from config. Accepts issue ID, console URL, or stack trace.
@@ -125,7 +125,7 @@ The plugin tries paths in order: MCP fast-path → MCP via fetcher → REST fall
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                      crashlytics v4.4.8                         │
+│                      crashlytics v4.5.0                         │
 └─────────────────────────────────────────────────────────────────┘
                               │
               ┌───────────────┴───────────────┐
@@ -218,7 +218,7 @@ The plugin returns two formats:
   Commit: a1b2c3d4
 
 **Executed commands**:
-- git blame master -- PaymentProcessor.java -L 40,50
+- git blame -L 40,50 master -- PaymentProcessor.java
 - git log master --oneline -10 -- PaymentProcessor.java
 
 **Root cause**:
@@ -310,6 +310,14 @@ MCP is also used for **project/app discovery** (`firebase_get_environment`, `fir
 ---
 
 ## Changelog
+
+### 4.5.0
+- **Fixed:** `validate-report.py` passed bad reports. A report without Root cause now fails, and so do `Assignee: TBD (git blame was not run)` and empty Before/After blocks. A TBD with a reason goes to `needs_review`. A missing Prevention point is now counted.
+- **Fixed:** the validator failed good reports: with `output_format: detailed_only` or `jira_only`, and with a crash title that contains a section word (`BasicAuthInterceptor`).
+- **Added:** `--format both|detailed_only|jira_only` in `validate-report.py`; the commands pass `output_format` from the config.
+- **Changed:** `/install-permissions` and `allowed-tools` list the exact calls the plugin makes. The old masks also allowed `git log --output=<file>`, `git branch -D`, `git fetch --upload-pack=<command>` and any `python3`, `curl` or `firebase` command. If you ran `/install-permissions` before, run it again: it lists the old masks so you can remove them.
+- **Fixed:** the agents were told to run `git blame <ref> -- <file> -L X,Y`, which git rejects. `-L` now comes first.
+- **Tests:** test reports use invented data; `scripts/tests/validator_cases.py` holds the reports the validator must fail, flag or accept.
 
 ### 4.4.8
 - **Fixed:** the Firebase MCP server connected but exposed no tools in large repositories. On `tools/list`, `firebase-tools` 15 looks for a Crashlytics dependency by globbing the whole project directory. With several git worktrees inside the repository this used up the 4 GB heap and the server crashed. When the working directory has no `firebase.json` and no `.firebaserc`, the launcher now passes `--dir ${CLAUDE_PLUGIN_ROOT}`, so only the plugin folder is scanned. The project set with `firebase use` is still found. Repositories that have one of these files are scanned as before, because the CLI needs them to resolve aliases and accounts.

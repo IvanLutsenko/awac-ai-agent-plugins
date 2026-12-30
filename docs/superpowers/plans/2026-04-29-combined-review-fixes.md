@@ -439,7 +439,7 @@ This task has no commits — it's verification. If any step fails, stop and repo
 
 - [ ] **Step 1: Permissions check (uncommitted mode)**
 
-In a Claude Code session opened on `sberbankfinance0` (or any active branch with a small uncommitted diff), run:
+In a Claude Code session opened on `example-app` (or any active branch with a small uncommitted diff), run:
 ```
 /combined-review:review
 ```
@@ -453,14 +453,14 @@ If multiple permission prompts still appear, note which patterns are missing fro
 
 - [ ] **Step 2: CodeRabbit worktree check**
 
-In a Claude Code session on `sberbankfinance0` (working tree on any branch other than `DBANK-2201`), run:
+In a Claude Code session on `example-app` (working tree on any branch other than `PROJ-101`), run:
 ```
-/combined-review:review DBANK-2201 release
+/combined-review:review PROJ-101 release
 ```
 
 Expected:
 - A temp directory under `/tmp/coderabbit-*` is created.
-- CodeRabbit runs against `DBANK-2201...release` (~12 files), not `<current-branch>...release` (~1000+ files).
+- CodeRabbit runs against `PROJ-101...release` (the files of that branch), not `<current-branch>...release` (the whole long-lived diff).
 - After CodeRabbit finishes, the temp worktree is removed (`git worktree list` shows none lingering).
 
 If CodeRabbit still fails with "Too many files" or the worktree is left behind, debug:
@@ -471,10 +471,10 @@ ls /tmp/coderabbit-*
 
 - [ ] **Step 3: Language=ru check**
 
-Create a temp config in `sberbankfinance0`:
+Create a temp config in `example-app`:
 ```bash
-mkdir -p ~/StudioProjects/sberbankfinance0/.claude
-cat > ~/StudioProjects/sberbankfinance0/.claude/combined-review.local.md <<'EOF'
+mkdir -p ~/projects/example-app/.claude
+cat > ~/projects/example-app/.claude/combined-review.local.md <<'EOF'
 ---
 language: ru
 ---
@@ -490,7 +490,7 @@ Expected:
 
 Cleanup:
 ```bash
-rm ~/StudioProjects/sberbankfinance0/.claude/combined-review.local.md
+rm ~/projects/example-app/.claude/combined-review.local.md
 ```
 
 - [ ] **Step 4: Worktree skip check (negative path)**

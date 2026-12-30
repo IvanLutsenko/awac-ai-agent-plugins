@@ -1,6 +1,6 @@
 {
   "name": "push-gate",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Asks before every git push the model runs, in Claude Code's own question dialog: a click confirms that one command, anything else refuses it. A PreToolUse guard that denies every push lets through only the call the mod marked as confirmed.",
   "author": {
     "name": "Ivan Lutsenko",
