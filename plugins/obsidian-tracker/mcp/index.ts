@@ -29,7 +29,7 @@ import { handlers } from "./handlers.js";
 // --- Server ---
 
 const server = new Server(
-  { name: "obsidian-tracker", version: "4.5.5" },
+  { name: "obsidian-tracker", version: "4.5.6" },
   { capabilities: { tools: {} } }
 );
 

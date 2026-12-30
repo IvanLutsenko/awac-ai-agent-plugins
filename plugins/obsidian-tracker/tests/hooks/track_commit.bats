@@ -51,6 +51,14 @@ teardown() { teardown_tracking_dir; }
   [ "$commit" = "abc1234" ]
 }
 
+@test "hash printed before the commit line is not taken for the commit" {
+  create_tracking_file
+  out=$'1234567 previous commit\nPushed deadbeef1\n[main (root-commit) abc1234] fix bug\n 1 file changed'
+  tool_input_bash "$TEST_DIR" "git log -1 --oneline && git commit -m x" "$out" | "$HOOKS_DIR/track-commit.sh" >/dev/null
+
+  [ "$(jq -c '.linkedCommits' "$TRACKING_FILE")" = '["abc1234"]' ]
+}
+
 @test "git -c ... commit → also detected" {
   create_tracking_file
   result=$(tool_input_bash "$TEST_DIR" "git -c user.name='Test' commit -m 'test'" "[main def5678] test" | "$HOOKS_DIR/track-commit.sh")
@@ -67,6 +75,13 @@ teardown() { teardown_tracking_dir; }
 
   commit=$(jq -r '.linkedCommits[0]' "$TRACKING_FILE")
   [ "${#commit}" -eq 7 ]
+}
+
+@test "hash shorter than 7 chars (core.abbrev) → tracked" {
+  create_tracking_file
+  tool_input_bash "$TEST_DIR" "git commit -m 'test'" "[main 2f1c] test" | "$HOOKS_DIR/track-commit.sh" >/dev/null
+
+  [ "$(jq -c '.linkedCommits' "$TRACKING_FILE")" = '["2f1c"]' ]
 }
 
 @test "no hash in output → skip" {

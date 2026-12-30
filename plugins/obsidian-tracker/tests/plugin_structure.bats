@@ -145,8 +145,8 @@ setup() {
   grep -q "hookSpecificOutput" "${PLUGIN_ROOT}/hooks/stop-autotrack.sh" && return 1 || true
 }
 
-@test "session hooks do not output hookSpecificOutput" {
-  for script in session-startup.sh session-clear.sh session-resume.sh; do
+@test "session hooks that only notify the user do not output hookSpecificOutput" {
+  for script in session-startup.sh session-resume.sh; do
     grep -q "hookSpecificOutput" "${PLUGIN_ROOT}/hooks/$script" && {
       echo "hookSpecificOutput found in $script"
       return 1
@@ -155,8 +155,8 @@ setup() {
   true
 }
 
-@test "SessionStart and Stop hooks use systemMessage (not additionalContext)" {
-  for script in session-startup.sh session-clear.sh session-resume.sh stop-autotrack.sh; do
+@test "SessionStart and Stop hooks that notify the user use systemMessage" {
+  for script in session-startup.sh session-resume.sh stop-autotrack.sh; do
     local path="${PLUGIN_ROOT}/hooks/$script"
     # If script has output (not just {}), it should use systemMessage
     if grep -q "jq -n" "$path"; then

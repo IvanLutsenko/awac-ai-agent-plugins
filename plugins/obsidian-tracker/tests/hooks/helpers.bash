@@ -6,6 +6,12 @@ PLUGIN_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
 HOOKS_DIR="${PLUGIN_ROOT}/hooks"
 SCRIPTS_DIR="${PLUGIN_ROOT}/scripts"
 
+# Hooks resolve the vault through $HOME/.config/obsidian-tracker/config.json, and live
+# MCP servers re-read that file on every call — tests must never see the real one.
+export HOME="${BATS_TEST_TMPDIR:-$(mktemp -d)}/home"
+mkdir -p "$HOME"
+unset OBSIDIAN_VAULT
+
 setup_tracking_dir() {
   TEST_DIR="$(mktemp -d)"
   TRACKING_DIR="${TEST_DIR}/.claude"
@@ -66,7 +72,7 @@ tool_input_bash() {
   local command="$2"
   local stdout="$3"
   jq -n --arg cwd "$cwd" --arg cmd "$command" --arg out "$stdout" \
-    '{cwd: $cwd, tool_input: {command: $cmd}, tool_output: {stdout: $out}}'
+    '{cwd: $cwd, tool_input: {command: $cmd}, tool_response: {stdout: $out, stderr: "", interrupted: false, isImage: false}}'
 }
 
 # Assert output is valid JSON

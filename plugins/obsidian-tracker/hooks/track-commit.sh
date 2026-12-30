@@ -23,9 +23,10 @@ if ! echo "$COMMAND" | grep -qE '(^|[;&|[:space:]])git([[:space:]]+-[cC][[:space
   exit 0
 fi
 
-# Extract commit hash from output (short hash from "1234567 commit message" or "[branch 1234567]")
-OUTPUT=$(echo "$INPUT" | jq -r '.tool_output.stdout // .tool_output // ""' 2>/dev/null)
-HASH=$(echo "$OUTPUT" | grep -oE '\b[a-f0-9]{7,40}\b' | head -1)
+# Take the hash only from git's own "[branch 1234567] message" line: a compound command
+# can print other hashes before it.
+OUTPUT=$(echo "$INPUT" | jq -r '.tool_response.stdout // ""' 2>/dev/null)
+HASH=$(echo "$OUTPUT" | sed -nE 's/^\[[^]]+ ([a-f0-9]{4,64})\].*/\1/p' | head -1)
 
 if [ -z "$HASH" ]; then
   echo '{}'

@@ -73,7 +73,7 @@ fi
 # Append session entry.
 # CONTRACT: must match mcp/helpers.ts renderSessionEntry() exactly —
 # pinned by the vitest golden test and the bats "format contract" test.
-cat >> "$SESSION_FILE" << ENTRY
+if ! cat >> "$SESSION_FILE" << ENTRY
 
 
 ## Session - ${TIME} UTC (${DURATION})
@@ -92,11 +92,20 @@ TBD
 
 ---
 ENTRY
+then
+  # Not saved — the tracking file is the only copy, keep it and do not ask to delete it
+  echo '{}'
+  exit 0
+fi
 
 # --- Move tracking file for enrichment ---
 mv "$TRACKING_FILE" "${CWD}/.claude/obsidian-session-saved.json"
 
 # Best-effort: ask Claude to add semantic summary. Raw session is already saved above.
+# additionalContext reaches the model; a systemMessage is shown to the user only.
 jq -n '{
-  "systemMessage": "Raw session saved to Obsidian. If .claude/obsidian-session-saved.json exists, call addSessionSummary MCP with completed items and next steps, then delete the file. Brief confirmation."
+  "hookSpecificOutput": {
+    "hookEventName": "SessionStart",
+    "additionalContext": "Raw session saved to Obsidian. If .claude/obsidian-session-saved.json exists, call addSessionSummary MCP with completed items and next steps, then delete the file. Brief confirmation."
+  }
 }'

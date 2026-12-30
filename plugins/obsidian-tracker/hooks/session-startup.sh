@@ -14,11 +14,8 @@ if [ -f "$TRACKING_FILE" ]; then
 
   IS_STALE=false
   if [ -n "$STARTED_AT" ]; then
-    if command -v gdate &>/dev/null; then
-      STARTED_EPOCH=$(gdate -d "$STARTED_AT" +%s 2>/dev/null || echo 0)
-    else
-      STARTED_EPOCH=$(date -j -f "%Y-%m-%dT%H:%M:%S" "${STARTED_AT%%.*}" +%s 2>/dev/null || echo 0)
-    fi
+    # startedAt is UTC. jq parses it the same way on macOS and Linux, `date` does not.
+    STARTED_EPOCH=$(jq -r '.startedAt | sub("\\..*"; "Z") | fromdateiso8601' "$TRACKING_FILE" 2>/dev/null || echo 0)
     NOW_EPOCH=$(date +%s)
     AGE=$(( NOW_EPOCH - STARTED_EPOCH ))
     [ "$AGE" -gt 300 ] && IS_STALE=true
