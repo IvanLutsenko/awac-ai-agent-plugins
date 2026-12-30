@@ -1,6 +1,6 @@
 ---
 name: obsidian-tracker-project-bug
-description: Create or update a bug report in Obsidian. Use when the user invokes /project-bug.
+description: Create a bug report in Obsidian. Use when the user invokes /project-bug.
 version: 0.1.0
 ---
 

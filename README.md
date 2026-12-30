@@ -244,14 +244,12 @@ Project tracking, task management with kanban boards, bug logging, decision reco
 /track-stop                 # Save session to Obsidian
 ```
 
-**Status:** ✅ Production Ready | **Version:** 4.5.8
+**Status:** ✅ Production Ready | **Version:** 4.5.9
 
-**What's New in 4.5.8:**
-- **Fixed:** parallel sessions no longer lose tasks. Every MCP tool that writes now holds a lock file of the vault in `~/.config/obsidian-tracker/locks/`, so two servers on one vault cannot take the same task number or drop each other's board cards. A lock left by a dead process is taken over; while a live one holds it, each call waits about 30 seconds in its turn and then fails without changing anything. Edits made by hand in Obsidian, or by other programs, do not take the lock.
-- **Fixed:** an unreadable board is an error, not an empty board that gets written back. The same goes for the README in `updateProject` and for task and decision numbers. The session log is appended to, never rewritten.
-- **Changed:** notes are replaced in one step (temporary dot-file, then rename), so a crash cannot leave half a file. An updated note loses its creation date, Finder tags and access lists; a read-only note is still refused.
-- **Fixed:** a failed write no longer leaves a task without a card or two active decisions.
-- Restart running sessions after the update: a server on the old version does not know about the lock.
+**What's New in 4.5.9:**
+- **Fixed:** `addBug` refuses a title that is already taken. It used to overwrite the old report with its attempted fixes, resolution and status, and report success.
+- **Fixed:** `closeBug` closes the bug you named: the exact title wins, and a part of a title must fit one bug only. It used to close the first file that contained the text. The title a bug was created with now finds it even when the file name lost some characters, and so does a title with "й" or "ё" however the file name stores it. A bug that is not open is refused instead of being reported as closed.
+- **Fixed:** two session summaries of one project within a minute are both kept. The second used to overwrite the first.
 
 **Features:**
 - Auto-tracking via hooks (PreCompact, SessionStart, PostToolUse)

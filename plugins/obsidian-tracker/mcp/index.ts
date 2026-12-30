@@ -29,7 +29,7 @@ import { handlers } from "./handlers.js";
 // --- Server ---
 
 const server = new Server(
-  { name: "obsidian-tracker", version: "4.5.8" },
+  { name: "obsidian-tracker", version: "4.5.9" },
   { capabilities: { tools: {} } }
 );
 
@@ -96,7 +96,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "addBug",
-        description: "Add a bug report to a project",
+        description: "Add a bug report to a project. Fails if the title is taken; it does not update a report",
         inputSchema: {
           type: "object",
           properties: {
@@ -186,7 +186,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           type: "object",
           properties: {
             project: { type: "string", description: "Project name" },
-            title: { type: "string", description: "Bug title (exact or partial match)" },
+            title: { type: "string", description: "Bug title: the full one, or a part that fits one bug only" },
             resolution: { type: "string", description: "How the bug was resolved" },
           },
           required: ["project", "title"],

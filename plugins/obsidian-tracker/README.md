@@ -127,7 +127,7 @@ Located at `.claude/obsidian-tracking.json`:
 | `listTasks` | List tasks with board statuses |
 | `updateProject` | Update description, status, or append context to README |
 | `addBug` | Add bug report |
-| `closeBug` | Close a bug report (exact or partial title match) |
+| `closeBug` | Close a bug report (full title, or a part that fits one bug only) |
 | `addSession` | Add session log |
 | `addSessionSummary` | Create structured session summary with linked entities |
 | `getResumeContext` | Aggregate last session, active tasks, open bugs, decisions |
@@ -241,9 +241,14 @@ To disable auto-allow entirely, disable the plugin or remove the `PermissionRequ
 
 ## Version
 
-4.5.8
+4.5.9
 
 ## Changelog
+
+### 4.5.9
+- **Fixed:** `addBug` refuses a title that is already taken. It used to overwrite the old report with its attempted fixes, resolution and status, and report success.
+- **Fixed:** `closeBug` closes the bug you named: the exact title wins, and a part of a title must fit one bug only. It used to close the first file that contained the text. The title a bug was created with now finds it even when the file name lost some characters, and so does a title with "й" or "ё" however the file name stores it. A bug that is not open is refused instead of being reported as closed.
+- **Fixed:** two session summaries of one project within a minute are both kept. The second used to overwrite the first.
 
 ### 4.5.8
 - **Fixed:** parallel sessions no longer lose tasks. Every MCP tool that writes now holds a lock file of the vault in `~/.config/obsidian-tracker/locks/`, so two servers on one vault cannot take the same task number or drop each other's board cards. A lock left by a dead process is taken over; while a live one holds it, each call waits about 30 seconds in its turn and then fails without changing anything. Edits made by hand in Obsidian, or by other programs, do not take the lock.

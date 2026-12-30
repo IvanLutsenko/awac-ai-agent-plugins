@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
@@ -393,6 +393,90 @@ describe("bugs", () => {
     expect(content).toContain("Fixed the token");
   });
 
+  it("addBug refuses a title that is taken and keeps the old report", async () => {
+    await addBug(vault, { project: "alpha", title: "Login: broken", description: "first" });
+    await closeBug(vault, { project: "alpha", title: "Login broken", resolution: "Fixed the token" });
+    const before = await snapshot(vault);
+    await expect(addBug(vault, { project: "alpha", title: "Login: broken", description: "second" }))
+      .rejects.toThrow(/already exists.*BUG - Login broken\.md/);
+    expect(await snapshot(vault)).toEqual(before);
+  });
+
+  const isClosed = async (title: string) =>
+    (await fs.readFile(path.join(vault, "alpha", `BUG - ${title}.md`), "utf-8")).includes("**Status:** Closed");
+
+  it("closeBug prefers the exact title to a longer one that contains it", async () => {
+    for (const title of ["A login crash", "Login", "Login crash"]) await addBug(vault, { project: "alpha", title, description: "d" });
+    await closeBug(vault, { project: "alpha", title: "login" });
+    expect(await Promise.all(["A login crash", "Login", "Login crash"].map(isClosed))).toEqual([false, true, false]);
+  });
+
+  it("closeBug finds a bug by the title it was created with", async () => {
+    await addBug(vault, { project: "alpha", title: 'Crash: NPE in "foo"', description: "d" });
+    await closeBug(vault, { project: "alpha", title: 'Crash: NPE in "foo"' });
+    expect(await isClosed("Crash NPE in foo")).toBe(true);
+  });
+
+  it.each(["login", "", " "])("closeBug with %j that fits several bugs closes none of them", async (title) => {
+    for (const t of ["Login crash", "Login slow"]) await addBug(vault, { project: "alpha", title: t, description: "d" });
+    const before = await snapshot(vault);
+    await expect(closeBug(vault, { project: "alpha", title })).rejects.toThrow(title.trim() ? /Login crash.*Login slow/ : /title/i);
+    expect(await snapshot(vault)).toEqual(before);
+  });
+
+  it("closeBug finds a Cyrillic title whatever Unicode form the file name has", async () => {
+    // Finder and some editors store "й" as two characters
+    const handMade = "Сбой".normalize("NFD");
+    await addBug(vault, { project: "alpha", title: handMade, description: "d" });
+    await addBug(vault, { project: "alpha", title: "Сбой входа", description: "d" });
+    await closeBug(vault, { project: "alpha", title: "Сбой".normalize("NFC") });
+    expect([await isClosed(handMade), await isClosed("Сбой входа")]).toEqual([true, false]);
+  });
+
+  it.each([["C#", "Crash on start"], ["???", "Untitled screen crashes"], ["[1]", "Step 1 fails"]])(
+    "closeBug with %j does not close a bug that lacks that text", async (asked, title) => {
+      await addBug(vault, { project: "alpha", title, description: "d" });
+      await expect(closeBug(vault, { project: "alpha", title: asked })).rejects.toThrow(/not found/);
+      expect(await isClosed(title)).toBe(false);
+    });
+
+  it("closeBug reads the whole file name, .md inside it included", async () => {
+    await addBug(vault, { project: "alpha", title: "README.md typo", description: "d" });
+    await closeBug(vault, { project: "alpha", title: "README.md typo" });
+    expect(await isClosed("README.md typo")).toBe(true);
+  });
+
+  it("closeBug tells hand-made twins apart by the full name", async () => {
+    await addBug(vault, { project: "alpha", title: "Login", description: "d" });
+    await fs.copyFile(path.join(vault, "alpha", "BUG - Login.md"), path.join(vault, "alpha", "BUG - Login..md"));
+    await closeBug(vault, { project: "alpha", title: "Login" });
+    expect([await isClosed("Login"), await isClosed("Login.")]).toEqual([true, false]);
+  });
+
+  it("closeBug tells titles apart by letter case where the disk does", async (ctx) => {
+    await addBug(vault, { project: "alpha", title: "Login", description: "d" });
+    if (await exists(path.join(vault, "alpha", "BUG - login.md"))) ctx.skip(); // macOS: one file
+    await addBug(vault, { project: "alpha", title: "login", description: "d" });
+    await closeBug(vault, { project: "alpha", title: "login" });
+    expect([await isClosed("Login"), await isClosed("login")]).toEqual([false, true]);
+  });
+
+  it("closeBug does not report a bug closed when there is no open status to change", async () => {
+    await addBug(vault, { project: "alpha", title: "Twice", description: "d" });
+    await closeBug(vault, { project: "alpha", title: "Twice", resolution: "Use $' and $& here" });
+    const file = path.join(vault, "alpha", "BUG - Twice.md");
+    expect(await fs.readFile(file, "utf-8")).toContain("## Resolution\nUse $' and $& here\n");
+    const before = await snapshot(vault);
+    await expect(closeBug(vault, { project: "alpha", title: "Twice", resolution: "again" })).rejects.toThrow(/no open status/);
+    expect(await snapshot(vault)).toEqual(before);
+  });
+
+  it("closeBug without a title does not close the only bug", async () => {
+    await addBug(vault, { project: "alpha", title: "Only", description: "d" });
+    await expect(closeBug(vault, { project: "alpha", title: "" })).rejects.toThrow(/title/i);
+    expect(await isClosed("Only")).toBe(false);
+  });
+
   it("closeBug throws for unknown bug", async () => {
     await expect(closeBug(vault, { project: "alpha", title: "nope" })).rejects.toThrow(/not found/);
   });
@@ -410,6 +494,19 @@ describe("sessions", () => {
     expect(content).toContain("G1");
     expect(content).toContain("G2");
     expect(content).toContain("- did a thing");
+  });
+
+  it("addSessionSummary keeps every summary, the latest one stays the latest", async () => {
+    vi.useFakeTimers({ now: new Date("2026-05-01T10:30:27.500Z"), toFake: ["Date"] });
+    try {
+      const ids = [];
+      for (const n of [1, 2, 3]) ids.push(parse(await addSessionSummary(vault, { project: "alpha", completed: [`work ${n}`] })).sessionId);
+      expect(ids).toEqual(["2026-05-01T10-30-27", "2026-05-01T10-30-28", "2026-05-01T10-30-29"]);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await fs.readdir(path.join(vault, "alpha", "Sessions"))).toHaveLength(3);
+    expect(parse(await getResumeContext(vault, { project: "alpha" })).latestSummary.completed).toEqual(["work 3"]);
   });
 
   it("addSessionSummary writes structured summary readable by getResumeContext", async () => {

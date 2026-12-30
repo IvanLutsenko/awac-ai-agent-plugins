@@ -370,7 +370,14 @@ ${description}
 #bug #${priority}
 `;
     const bugPath = path.join(projectPath, `BUG - ${title}.md`);
-    await writeFileAtomic(bugPath, bugContent);
+    try {
+        await fs.writeFile(bugPath, bugContent, { flag: "wx" });
+    }
+    catch (err) {
+        if (err?.code !== "EEXIST")
+            throw err;
+        throw new Error(`Bug "${title}" already exists, nothing was changed: ${bugPath}. Edit that file or choose another title.`);
+    }
     return {
         content: [{
                 type: "text",
@@ -540,19 +547,36 @@ export const closeBug = projectWriter(async (vaultPath, args) => {
     if (!args)
         throw new Error("Missing arguments");
     const projectPath = await resolveProjectPath(vaultPath, args.project);
-    const searchTitle = args.title.toLowerCase();
+    if (!args.title?.trim())
+        throw new Error("Bug title is empty");
+    const asked = args.title;
     const resolution = args.resolution ?? "";
     const files = await fs.readdir(projectPath);
+    const titleOf = (file) => file.replace("BUG - ", "").replace(/\.md$/, "");
     const bugFiles = files.filter(f => f.startsWith("BUG -") && f.endsWith(".md"));
-    // Find bug by exact or partial title match
-    const bugFile = bugFiles.find(f => {
-        const title = f.replace("BUG - ", "").replace(".md", "").toLowerCase();
-        return title === searchTitle || title.includes(searchTitle);
-    });
+    // File names can hold "й" as one character or as two (NFC, NFD)
+    const exact = (title) => title.normalize("NFC").trim();
+    const loose = (title) => exact(title).toLowerCase();
+    // First the title as given, then in any letter case, then as addBug wrote it to the file name,
+    // then as a part of a title. The part is not sanitized: "C#" would become "c" and fit almost anything.
+    const steps = [
+        title => exact(title) === exact(asked),
+        title => loose(title) === loose(asked),
+        title => loose(title) === loose(sanitizeTitle(asked)),
+        title => loose(title).includes(loose(asked)),
+    ];
+    const found = steps.map(fits => bugFiles.filter(f => fits(titleOf(f)))).find(list => list.length > 0) ?? [];
+    const [bugFile] = found;
     if (!bugFile)
         throw new Error(`Bug matching "${args.title}" not found in project "${args.project}"`);
+    if (found.length > 1) {
+        throw new Error(`"${args.title}" fits several bugs, none was closed. Give the full title: ${found.map(titleOf).join("; ")}`);
+    }
     const bugPath = path.join(projectPath, bugFile);
     let content = await fs.readFile(bugPath, "utf-8");
+    if (!content.includes("**Status:** Open")) {
+        throw new Error(`Bug "${titleOf(bugFile)}" has no open status, nothing was changed: ${bugPath}`);
+    }
     // Update status from Open to Closed
     content = content.replace("**Status:** Open", "**Status:** Closed");
     // Add resolved date after Status line
@@ -560,7 +584,8 @@ export const closeBug = projectWriter(async (vaultPath, args) => {
     content = content.replace("**Status:** Closed", `**Status:** Closed\n- **Resolved:** ${resolvedDate}`);
     // Add resolution to Attempted Fixes if provided
     if (resolution) {
-        content = content.replace("## Next Steps", `## Resolution\n${resolution}\n\n## Next Steps`);
+        content = content.replace("## Next Steps", () => `## Resolution\n${resolution}\n\n## Next Steps` // a function: "$&" in the text stays text
+        );
     }
     await writeFileAtomic(bugPath, content);
     return {
@@ -569,7 +594,7 @@ export const closeBug = projectWriter(async (vaultPath, args) => {
                 text: JSON.stringify({
                     success: true,
                     path: bugPath,
-                    message: `Bug closed: "${bugFile.replace("BUG - ", "").replace(".md", "")}"`,
+                    message: `Bug closed: "${titleOf(bugFile)}"`,
                     resolvedDate,
                 }, null, 2),
             }],
@@ -839,7 +864,14 @@ export const addSessionSummary = projectWriter(async (vaultPath, args) => {
     const now = new Date();
     const date = now.toISOString().split("T")[0];
     const time = now.toISOString().split("T")[1].slice(0, 5);
-    const sessionId = `${date}T${time.replace(":", "-")}-00`;
+    // A name that is taken moves on by a second: nothing is overwritten and names still sort by time
+    const taken = new Set(await fs.readdir(sessionsPath));
+    let sessionId;
+    let at = now.getTime();
+    do {
+        sessionId = new Date(at).toISOString().slice(0, 19).replace(/:/g, "-");
+        at += 1000;
+    } while (taken.has(`Summary-${sessionId}.md`));
     const summaryPath = path.join(sessionsPath, `Summary-${sessionId}.md`);
     const completed = args.completed || [];
     const decisions = args.decisions || [];
@@ -881,7 +913,7 @@ export const addSessionSummary = projectWriter(async (vaultPath, args) => {
         ...(nextSteps.length > 0 ? nextSteps.map(n => `- ${n}`) : ["- TBD"]),
         "",
     ].join("\n");
-    await writeFileAtomic(summaryPath, frontmatter + body);
+    await fs.writeFile(summaryPath, frontmatter + body, { flag: "wx" });
     return {
         content: [{
                 type: "text",
