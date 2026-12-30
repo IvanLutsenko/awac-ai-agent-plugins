@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -135,8 +136,17 @@ class HelpersPostTheMarkerTest(unittest.TestCase):
         for h in HELPERS:
             sent, code = self.post(h, [{"path": "a.py", "line": 3, "body": "Bug", "source": "codex", "severity": "critical"}])
             self.assertEqual(code, 0, h.__name__)
-            self.assertEqual(stats.parse_marker(sent[0]["body"]), {"source": "codex", "severity": "critical"})
+            self.assertEqual(stats.parse_marker(sent[0]["body"]), {"source": "codex", "severity": "critical", "rev": SHA, "full": "0"})
             self.assertEqual(sent[0]["body"].split("\n\n")[0], "Bug")
+
+    def test_coverage_goes_into_the_marker_and_only_from_the_argument(self):
+        entry = {"path": "a.py", "line": 3, "body": "Bug", "rev": "b" * 40, "full": "1", "coverage": "full"}
+        installed = re.compile(r"<!-- combined-review v=1((?: [a-z]+=[a-z0-9_-]+)*)(?: \|(?:(?!--).)*)? -->\s*\Z")  # 1.26-1.30
+        for h in HELPERS:
+            for extra, full in (([], "0"), (["--coverage", "partial"], "0"), (["--coverage", "full"], "1")):
+                body = self.post(h, [entry], extra)[0][0]["body"]
+                self.assertEqual(stats.parse_marker(body), {"rev": SHA, "full": full}, (h.__name__, extra))
+                self.assertTrue(installed.search(body), "a plugin not updated yet must still count this thread")
 
     def test_two_findings_on_one_line_in_one_run_post_one_thread(self):
         # the forge was read before the loop, so the first thread of this run is not in that list
@@ -162,9 +172,9 @@ class HelpersPostTheMarkerTest(unittest.TestCase):
     def test_footer_argument_reaches_the_posted_body(self):
         for h in HELPERS:
             sent, _ = self.post(h, [{"path": "a.py", "line": 3, "body": "Bug"}], ["--footer", "rate this"])
-            self.assertEqual(sent[0]["body"].split("\n\n")[1:], ["rate this", GITLAB.marker({})])
+            self.assertEqual(sent[0]["body"].split("\n\n")[1:], ["rate this", GITLAB.marker({}, SHA)])
             sent, _ = self.post(h, [{"path": "a.py", "line": 3, "body": "Bug"}])
-            self.assertEqual(sent[0]["body"].split("\n\n")[1:], [GITLAB.marker({})])
+            self.assertEqual(sent[0]["body"].split("\n\n")[1:], [GITLAB.marker({}, SHA)])
 
     def test_malformed_source_or_severity_stops_the_run_before_anything_is_posted(self):
         good = {"path": "a.py", "line": 3, "body": "Bug", "source": "codex"}

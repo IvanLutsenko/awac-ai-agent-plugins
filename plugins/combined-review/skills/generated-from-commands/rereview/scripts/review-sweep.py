@@ -3,10 +3,11 @@
 
   review-sweep.py plan [--forge github|gitlab] [--out FILE]      (run from the project's clone)
   review-sweep.py run PLAN [--jobs 3] [--timeout 2400] [--only 12,15] [--panes]
+  review-sweep.py baseline NUMBER [--forge github|gitlab] [--repo PATH]   (what /rereview diffs from)
 
 `plan` classifies by the forge's own record of what you reviewed - reviewer state, approvals, the
-commit your threads were opened against - never by when you last typed something: a reply posted
-after a push must not mark that push as reviewed.
+revision a full review wrote into its threads - never by when you last typed something: a reply or a
+comment typed after a push must not mark that push as reviewed. See baselines().
 
 `run` starts each review as its own headless session (`claude -p`), so it is a main session that can
 fan out its own agents - a subagent cannot. No terminal multiplexer involved. A run that exits
@@ -15,6 +16,7 @@ non-zero or prints nothing is reported as failed; it is never "no findings".
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -33,8 +35,8 @@ LARGE = 300  # changed files; above it the sweep asks before spending a review o
 def classify(pr):
     """-> (bucket, detail, steps). steps: 'rereview' | 'review' | 'review --since <sha>', in run order.
 
-    pr: draft, files, head, ball ('mine' | 'author' | 'done'), reviewed_sha (the head your last review
-    or thread was made against, None if you never looked), open_threads (your unresolved ones),
+    pr: draft, files, head, ball ('mine' | 'author' | 'done'), reviewed_sha (the head your last full review
+    or approval covers, see baselines(); None when there is none), open_threads (your unresolved ones),
     answered (how many of those end with someone else's note), commits ([{sha, parents: [sha]}], any order).
     """
     if pr["draft"]:
@@ -50,7 +52,7 @@ def classify(pr):
         if pr["ball"] == "done":
             return "done", "", []
         if threads:
-            return "review", "your threads carry no commit to diff from - full review", then_review + ["review"]
+            return "review", "no full review of yours on record - full review", then_review + ["review"]
         return "review", "", ["review"]
     graph = {c["sha"]: c["parents"] for c in pr["commits"]}
     if seen == pr["head"]:
@@ -124,16 +126,53 @@ def ts(stamp):
     return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
 
 
-def newest(candidates):
-    """[(timestamp, sha)] -> sha of the latest, or None."""
-    return max(candidates, key=lambda c: ts(c[0]))[1] if candidates else None
+# After the fields the helpers add ` | <note for a human reader>`. Only the fields are parsed: the note may
+# be reworded in a later version (one line, no `--`) without losing the threads already posted.
+MARKER = re.compile(r"(?m:^)<!-- combined-review v=1((?: [a-z]+=[a-z0-9_-]+)*)(?: \|(?:(?!--).)*)? -->\s*\Z")
+
+
+def parse_marker(body):
+    """Fields of the marker that ENDS a comment body, or None when the plugin did not post it.
+    Only at the end: the helper appends its own after the text, so a marker pasted into a
+    finding, or quoted by a person in a line of text or a blockquote, is not one. Two known misses:
+    a thread whose poster later added text after the marker is no longer counted, and a human
+    thread that ends on a marker pasted as a line of its own is."""
+    found = MARKER.search(body or "")
+    if not found:
+        return None
+    return dict(kv.split("=", 1) for kv in found.group(1).split())
+
+
+UNKNOWN = "a thread from before the plugin recorded coverage: whether that review was complete is not known"
+
+
+def baselines(threads, approvals):
+    """[(sha, why)]: the revisions you have read in full, best first. The code after the first is unread.
+
+    threads: your own, (created, body, revision it was written on); approvals: yours, (time, revision).
+    Counted: a thread whose marker says the review that posted it was complete (`full=1`, up to `rev`), and
+    an approval. Not counted: a comment typed by hand, request changes, a review an agent dropped out of -
+    each can sit on a revision nobody read through. Only when nothing counts: threads marked before the
+    marker carried `rev` (plugin < 1.31)."""
+    marked = [(at, parse_marker(body), sha) for at, body, sha in threads]
+    marked = [(at, m, sha) for at, m, sha in marked if m is not None]
+    found = ([(at, m["rev"], "a full review") for at, m, _ in marked if m.get("full") == "1" and "rev" in m]
+             + [(at, sha, "your approval") for at, sha in approvals]
+             or [(at, sha, UNKNOWN) for at, m, sha in marked if "rev" not in m and sha])
+    return [(sha, why) for _, sha, why in sorted(found, key=lambda c: ts(c[0]), reverse=True)]
+
+
+def reviewed(found, head, commits):
+    """The baseline a sweep starts from: the best one still in the PR/MR, else the best one (its loss is reported)."""
+    known = {head, *(c["sha"] for c in commits)}
+    return next((sha for sha, _ in found if sha in known), found[0][0] if found else None)
 
 
 # --- GitHub ---------------------------------------------------------------------------------------
 
 THREADS = """query($owner:String!,$name:String!,$n:Int!,$after:String){repository(owner:$owner,name:$name){
 pullRequest(number:$n){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor}
-nodes{isResolved first:comments(first:1){nodes{author{login} createdAt originalCommit{oid}}}
+nodes{isResolved first:comments(first:1){nodes{body author{login} createdAt originalCommit{oid}}}
 last:comments(last:1){nodes{author{login}}}}}}}}"""
 
 
@@ -158,21 +197,23 @@ def github_threads(repo, n):
         after = page["pageInfo"]["endCursor"]
 
 
+def github_baselines(me, reviews, threads):
+    first = [t["first"]["nodes"][0] for t in threads if t["first"]["nodes"]]
+    return baselines([(c["createdAt"], c.get("body"), (c.get("originalCommit") or {}).get("oid")) for c in first
+                      if (c.get("author") or {}).get("login") == me],
+                     [(r["submitted_at"], r["commit_id"]) for r in reviews
+                      if (r.get("user") or {}).get("login") == me and r["state"] == "APPROVED"])
+
+
 def github_pr(me, pr, requested, reviews, threads, commits):
     login = lambda c: (c.get("author") or {}).get("login")
     mine = [t for t in threads if t["first"]["nodes"] and login(t["first"]["nodes"][0]) == me]
     decisive = [r for r in reviews if (r.get("user") or {}).get("login") == me
                 and r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")]
-    # A review submitted with a summary is a review of that head. One without a body is what the
-    # forge wraps around a single reply, and a reply must not move the reviewed head.
-    summaries = [r for r in reviews if (r.get("user") or {}).get("login") == me
-                 and r["state"] == "COMMENTED" and (r.get("body") or "").strip()]
-    seen = newest([(r["submitted_at"], r["commit_id"]) for r in decisive + summaries]
-                  + [(t["first"]["nodes"][0]["createdAt"], t["first"]["nodes"][0]["originalCommit"]["oid"])
-                     for t in mine if t["first"]["nodes"][0].get("originalCommit")])
+    head = pr["headRefOid"]
+    seen = reviewed(github_baselines(me, reviews, threads), head, commits)
     opened = [t for t in mine if not t["isResolved"]]
     state = decisive[-1]["state"] if decisive else None
-    head = pr["headRefOid"]
     # GitHub has no "waiting for author" state: the ball is theirs only while nothing moved.
     ball = ("mine" if requested or not seen or seen != head or state == "DISMISSED"
             else "done" if state == "APPROVED" else "author")
@@ -209,11 +250,8 @@ def glab_pages(path):
     return items
 
 
-def gitlab_mr(me, mr, approved_by, state, discussions, versions, commits):
+def gitlab_baselines(me, discussions, versions):
     who = lambda n: n["author"]["username"]
-    mine = [d for d in discussions if d["notes"][0].get("resolvable") and who(d["notes"][0]) == me]
-    opened = [d for d in mine if not d["notes"][0].get("resolved")]
-    human = lambda d: [n for n in d["notes"] if not n["system"]]
     # The head a thread was written on is the newest version that existed then. Not position.head_sha:
     # GitLab moves a thread on an unchanged line to every new head, which would mark each push as
     # reviewed. Without a version that old, the position is all there is.
@@ -227,18 +265,28 @@ def gitlab_mr(me, mr, approved_by, state, discussions, versions, commits):
         # a comment submitted after a push is dated after it, yet sits on the older head it was written
         # on: of the two, the older version is the one that was read
         return heads[max(i, heads.index(pos))] if pos in heads else heads[i]
-    seen = [(d["notes"][0]["created_at"], at(d["notes"][0])) for d in mine if at(d["notes"][0])]
-    for d in discussions:  # the head an approval was given on: the newest version that existed then
-        n = d["notes"][0]
-        if n["system"] and who(n) == me and n["body"] == "approved this merge request":
-            seen += [(n["created_at"], v["head_commit_sha"])
-                     for v in versions if ts(v["created_at"]) <= ts(n["created_at"])][:1]  # versions: newest first
+    first = [d["notes"][0] for d in discussions if who(d["notes"][0]) == me]
+    approvals = []
+    for n in first:  # the head an approval was given on: the newest version that existed then
+        if n["system"] and n["body"] == "approved this merge request":
+            approvals += [(n["created_at"], v["head_commit_sha"])
+                          for v in versions if ts(v["created_at"]) <= ts(n["created_at"])][:1]  # versions: newest first
+    return baselines([(n["created_at"], n["body"], at(n)) for n in first if n.get("resolvable")], approvals)
+
+
+def gitlab_mr(me, mr, approved_by, state, discussions, versions, commits):
+    who = lambda n: n["author"]["username"]
+    mine = [d for d in discussions if d["notes"][0].get("resolvable") and who(d["notes"][0]) == me]
+    opened = [d for d in mine if not d["notes"][0].get("resolved")]
+    human = lambda d: [n for n in d["notes"] if not n["system"]]
+    commits = [{"sha": c["id"], "parents": c["parent_ids"]} for c in commits]
+    seen = reviewed(gitlab_baselines(me, discussions, versions), mr["sha"], commits)
     ball = ("done" if me in approved_by or state == "approved"
             else "author" if state in ("requested_changes", "reviewed") else "mine")
     return {"draft": mr["draft"], "files": int(str(mr.get("changes_count") or 0).rstrip("+") or 0),
-            "head": mr["sha"], "ball": ball, "reviewed_sha": newest(seen), "open_threads": len(opened),
+            "head": mr["sha"], "ball": ball, "reviewed_sha": seen, "open_threads": len(opened),
             "answered": sum(who(human(d)[-1]) != me for d in opened),
-            "commits": [{"sha": c["id"], "parents": c["parent_ids"]} for c in commits]}
+            "commits": commits}
 
 
 def gitlab_plan(repo):
@@ -298,6 +346,29 @@ def plan(args):
                       + (f" - {i['detail']}" if i["detail"] else "")
                       + ("".join(f"\n      {s}" for s in i["steps"])))
     print(f"\nPlan: {out}")
+
+
+def in_clone(sha):
+    return subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True).returncode == 0
+
+
+def baseline(args):
+    """The revision /rereview diffs from, and why. A revision a force-push took away gives way to the next one."""
+    forge, _, repo = detect(args.forge)
+    repo = args.repo or repo
+    if forge == "github":
+        found = github_baselines(gh_json("api", "user")["login"], gh_pages(f"repos/{repo}/pulls/{args.number}/reviews?per_page=100"),
+                                 github_threads(repo, args.number))
+    else:
+        base = f"projects/{quote(repo, safe='')}/merge_requests/{args.number}"
+        me = json.loads(sh(["glab", "api", "user"]))["username"]
+        found = gitlab_baselines(me, glab_pages(f"{base}/discussions"), glab_pages(f"{base}/versions"))
+    for sha, why in dict.fromkeys(found):
+        if in_clone(sha):
+            print(f"baseline: {sha} ({why})")
+            return
+        print(f"skipped: {sha} ({why}) is not in this clone - rebase or force-push")
+    print("baseline: none - " + ("none of these revisions is left" if found else "no full review of yours on record"))
 
 
 def me_ok(forge):
@@ -470,6 +541,10 @@ if __name__ == "__main__":
     a = sub.add_parser("plan")
     a.add_argument("--forge", choices=["github", "gitlab"])
     a.add_argument("--out")
+    c = sub.add_parser("baseline")
+    c.add_argument("number", type=int)
+    c.add_argument("--forge", choices=["github", "gitlab"])
+    c.add_argument("--repo", help="group/project or owner/repo when the PR/MR is not in origin's project")
     b = sub.add_parser("run")
     b.add_argument("plan")
     b.add_argument("--jobs", type=int, default=3)
@@ -477,4 +552,4 @@ if __name__ == "__main__":
     b.add_argument("--only")
     b.add_argument("--panes", action="store_true", help="herdr panes with interactive sessions instead of headless runs")
     args = p.parse_args()
-    {"plan": plan, "run": run}[args.cmd](args)
+    {"plan": plan, "run": run, "baseline": baseline}[args.cmd](args)

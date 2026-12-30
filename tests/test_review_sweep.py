@@ -1,5 +1,8 @@
 """review-sweep.py: what a PR/MR needs is decided from what was reviewed, not from who typed last."""
+import argparse
+import contextlib
 import importlib.util
+import io
 import stat
 import subprocess
 import signal
@@ -21,6 +24,11 @@ def load_module():
 
 
 M = load_module()
+
+
+def tag(rev=None, full=0):
+    """The marker the posting helpers end a thread with; without `rev`, one from plugin 1.26-1.30."""
+    return "text\n\n<!-- combined-review v=1 source=codex" + (f" rev={rev} full={full}" if rev else "") + " | note -->"
 
 
 def pr(**kw):
@@ -90,9 +98,11 @@ class ClassifyTest(unittest.TestCase):
         self.check("review", ["review"], reviewed_sha="h2")
 
 
-def thread(opener, last, sha="h1", at="2026-01-01", resolved=False):
+def thread(opener, last, sha="h1", at="2026-01-01", resolved=False, body=None):
+    """Posted by the plugin after a full review of `sha`, unless `body` says otherwise."""
     return {"isResolved": resolved,
-            "first": {"nodes": [{"author": {"login": opener}, "createdAt": at, "originalCommit": {"oid": sha}}]},
+            "first": {"nodes": [{"author": {"login": opener}, "createdAt": at, "originalCommit": {"oid": sha},
+                                 "body": tag(sha, 1) if body is None else body}]},
             "last": {"nodes": [{"author": {"login": last}}]}}
 
 
@@ -118,14 +128,25 @@ class GithubTest(unittest.TestCase):
                                   "submitted_at": "2026-01-02"}], threads=[thread("me", "me", sha="h2")])
         self.assertEqual(M.classify(got)[0], "waiting")
 
-    def test_review_with_a_summary_counts_and_a_bare_reply_does_not(self):
-        review = {"user": {"login": "me"}, "state": "COMMENTED", "commit_id": "h2", "submitted_at": "2026-01-05T00:00:00Z"}
-        self.assertEqual(self.norm(reviews=[{**review, "body": "looked through"}])["reviewed_sha"], "h2")
-        self.assertIsNone(self.norm(reviews=[{**review, "body": ""}])["reviewed_sha"])
+    def test_only_an_approval_is_a_status_that_says_the_code_was_read(self):
+        """Request changes and a comment-only review can come after one look at one line."""
+        review = {"user": {"login": "me"}, "commit_id": "h2", "submitted_at": "2026-01-05T00:00:00Z", "body": "see line 3"}
+        for state, seen in (("APPROVED", "h2"), ("CHANGES_REQUESTED", None), ("COMMENTED", None), ("DISMISSED", None)):
+            self.assertEqual(self.norm(reviews=[{**review, "state": state}])["reviewed_sha"], seen, state)
 
-    def test_newest_compares_times_not_strings(self):
-        """'...:00Z' sorts after '...:00.405Z' as text although it is earlier."""
-        self.assertEqual(M.newest([("2026-01-01T10:00:00Z", "old"), ("2026-01-01T10:00:00.405Z", "new")]), "new")
+    def test_a_comment_by_hand_on_a_new_push_does_not_make_it_reviewed(self):
+        """h1 was reviewed, h2 pushed, one comment typed on h2: everything from h1 is still to be read."""
+        by_hand = thread("me", "me", sha="h2", at="2026-01-03", body="and this name is odd")
+        got = self.norm(threads=[thread("me", "me", sha="h1"), by_hand])
+        self.assertEqual(got["reviewed_sha"], "h1")
+        self.assertEqual(M.classify(got)[2], ["rereview -new", "review --since h1"])
+        self.assertIsNone(self.norm(threads=[by_hand])["reviewed_sha"])
+        self.assertEqual(M.classify(self.norm(threads=[by_hand]))[2], ["rereview -new", "review"])
+
+    def test_threads_of_an_incomplete_review_are_not_a_baseline(self):
+        partial = thread("me", "me", sha="h2", at="2026-01-03", body=tag("h2", 0))
+        self.assertEqual(self.norm(threads=[thread("me", "me", sha="h1"), partial])["reviewed_sha"], "h1")
+        self.assertIsNone(self.norm(threads=[partial])["reviewed_sha"])
 
     def test_deleted_account_does_not_crash(self):
         t = thread("me", "ghost")
@@ -151,19 +172,27 @@ class GitlabTest(unittest.TestCase):
     def test_thread_head_is_the_version_of_its_time_not_where_gitlab_moved_it(self):
         versions = [{"head_commit_sha": "h2", "created_at": "2026-01-03"},
                     {"head_commit_sha": "h1", "created_at": "2026-01-01"}]
-        mine = self.note("me", resolvable=True, resolved=False, position={"head_sha": "h2"})  # written 01-02
+        mine = self.note("me", tag(), resolvable=True, resolved=False, position={"head_sha": "h2"})  # written 01-02
         got = M.gitlab_mr("me", {**self.MR, "changes_count": "4"}, [], "unreviewed", [{"notes": [mine]}], versions, [])
         self.assertEqual(got["reviewed_sha"], "h1")
         # submitted after the push to h2 but written on h1, where its changed line kept it
-        late = self.note("me", at="2026-01-04", resolvable=True, resolved=False, position={"head_sha": "h1"})
+        late = self.note("me", tag(), at="2026-01-04", resolvable=True, resolved=False, position={"head_sha": "h1"})
         got = M.gitlab_mr("me", {**self.MR, "changes_count": "4"}, [], "unreviewed", [{"notes": [late]}], versions, [])
         self.assertEqual(got["reviewed_sha"], "h1")
         # no version that old: the position is all there is
         got = M.gitlab_mr("me", {**self.MR, "changes_count": "4"}, [], "unreviewed", [{"notes": [mine]}], versions[:1], [])
         self.assertEqual(got["reviewed_sha"], "h2")
 
+    def test_marker_names_the_revision_and_a_comment_by_hand_moves_nothing(self):
+        versions = [{"head_commit_sha": "h2", "created_at": "2026-01-03"}, {"head_commit_sha": "h1", "created_at": "2026-01-01"}]
+        on = lambda body, at: {"notes": [self.note("me", body, at, resolvable=True, resolved=True, position={"head_sha": "h2"})]}
+        for body in ("typed by hand", tag("h2", 0)):
+            got = M.gitlab_mr("me", {**self.MR, "changes_count": "4"}, [], "unreviewed",
+                              [on(tag("h1", 1), "2026-01-02"), on(body, "2026-01-04")], versions, [])
+            self.assertEqual(got["reviewed_sha"], "h1", body)
+
     def test_requested_changes_waits_and_counts_replies(self):
-        mine = self.note("me", resolvable=True, resolved=False, position={"head_sha": "h2"})
+        mine = self.note("me", tag("h2", 1), resolvable=True, resolved=False, position={"head_sha": "h2"})
         discussions = [{"notes": [mine, self.note("author")]}]
         got = M.gitlab_mr("me", {**self.MR, "changes_count": "4"}, [], "requested_changes", discussions, [], [])
         self.assertEqual((got["ball"], got["open_threads"], got["answered"]), ("author", 1, 1))
@@ -194,6 +223,83 @@ class GitlabTest(unittest.TestCase):
     def test_changes_count_with_a_plus_is_large(self):
         got = M.gitlab_mr("me", self.MR, [], "unreviewed", [], [], [])
         self.assertEqual(M.classify(got)[0], "hold")
+
+
+class BaselineTest(unittest.TestCase):
+    """The rule itself: threads are (created, body, revision it was written on), approvals (time, revision)."""
+
+    def shas(self, threads=(), approvals=()):
+        return [sha for sha, _ in M.baselines(list(threads), list(approvals))]
+
+    def test_newest_of_full_reviews_and_approvals_by_time_not_by_text(self):
+        """'...:00Z' sorts after '...:00.405Z' as text although it is earlier."""
+        self.assertEqual(self.shas([("2026-01-01T10:00:00Z", tag("aa", 1), "x")], [("2026-01-01T10:00:00.405Z", "bb")]), ["bb", "aa"])
+        self.assertEqual(self.shas([("2026-01-02T10:00:00Z", tag("aa", 1), "x")], [("2026-01-01T10:00:00Z", "bb")]), ["aa", "bb"])
+
+    def test_threads_from_before_the_revision_was_written_down_are_the_last_resort(self):
+        old = ("2026-01-05T00:00:00Z", tag(), "cc")
+        self.assertEqual(self.shas([old, ("2026-01-01T00:00:00Z", tag("aa", 1), "x")]), ["aa"])
+        self.assertEqual(M.baselines([old, ("2026-01-06T00:00:00Z", "by hand", "dd"), ("2026-01-07T00:00:00Z", tag("ee", 0), "ee")], []),
+                         [("cc", M.UNKNOWN)])
+        self.assertEqual(self.shas([("2026-01-05T00:00:00Z", tag(), None)]), [])
+
+    def test_a_person_quoting_a_marker_did_not_review(self):
+        for lead in ("> ", "see ", "`"):
+            for rev in ((), ("ff", 1)):
+                quoted = "what is this?\n\n" + lead + tag(*rev).split("\n\n")[1]
+                self.assertEqual(self.shas([("2026-01-05T00:00:00Z", quoted, "cc")]), [], quoted)
+
+    def printed(self, found, present):
+        out = io.StringIO()
+        with mock.patch.object(M, "detect", return_value=("github", "h", "o/r")), \
+                mock.patch.object(M, "gh_json", return_value={"login": "me"}), \
+                mock.patch.object(M, "gh_pages", return_value=[]), mock.patch.object(M, "github_threads", return_value=[]), \
+                mock.patch.object(M, "baselines", return_value=found), \
+                mock.patch.object(M, "in_clone", side_effect=lambda sha: sha in present), contextlib.redirect_stdout(out):
+            M.baseline(argparse.Namespace(number=7, forge=None, repo=None))
+        return out.getvalue().strip().splitlines()
+
+    def test_a_revision_that_left_the_clone_gives_way_to_the_next(self):
+        lines = self.printed([("aa", "a full review"), ("bb", "your approval")], {"bb"})
+        self.assertIn("aa", lines[0])
+        self.assertEqual(lines[-1], "baseline: bb (your approval)")
+        self.assertTrue(self.printed([("aa", "a full review")], set())[-1].startswith("baseline: none"))
+        self.assertTrue(self.printed([], set())[-1].startswith("baseline: none"))
+
+
+class BaselineFromTheForgeTest(unittest.TestCase):
+    """The subcommand end to end; the stub forge returns only the comment fields the query asked for."""
+
+    def baseline(self, forge, answer):
+        out = io.StringIO()
+        with mock.patch.object(M, "detect", return_value=(forge, "h", "o/r")), mock.patch.object(M, "sh", side_effect=answer), \
+                mock.patch.object(M, "in_clone", return_value=True), contextlib.redirect_stdout(out):
+            M.baseline(argparse.Namespace(number=7, forge=None, repo=None))
+        return out.getvalue().strip()
+
+    def test_github(self):
+        def answer(cmd):
+            if "graphql" not in cmd:
+                return M.json.dumps({"login": "me"} if cmd[-1] == "user" else [[]])
+            asked = next(a for a in cmd if a.startswith("query=")).split("first:comments", 1)[1].split("last:comments")[0]
+            first = {"body": tag("aa", 1), "author": {"login": "me"}, "createdAt": "2026-01-01T00:00:00Z", "originalCommit": {"oid": "zz"}}
+            node = {"isResolved": True, "first": {"nodes": [{k: v for k, v in first.items() if k in asked}]},
+                    "last": {"nodes": [{"author": {"login": "me"}}]}}
+            return M.json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {
+                "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [node]}}}}})
+        self.assertEqual(self.baseline("github", answer), "baseline: aa (a full review)")
+
+    def test_gitlab(self):
+        def answer(cmd):
+            if cmd[-1] == "user":
+                return '{"username": "me"}'
+            if not cmd[-1].endswith("&page=1"):
+                return "[]"
+            note = {"author": {"username": "me"}, "body": tag("aa", 1), "created_at": "2026-01-02T00:00:00Z", "system": False,
+                    "resolvable": True, "position": {"head_sha": "zz"}}
+            return M.json.dumps([{"notes": [note]}] if "/discussions" in cmd[-1] else
+                                [{"head_commit_sha": "zz", "created_at": "2026-01-01T00:00:00Z"}])
+        self.assertEqual(self.baseline("gitlab", answer), "baseline: aa (a full review)")
 
 
 class RunTest(unittest.TestCase):

@@ -790,9 +790,7 @@ Find areas in diff that can be simplified without losing functionality. Provide 
 
 ## Step 5 — Score and filter
 
-Collect findings from all agents:
-
-Collect them from all five agents, Agent 8's `[unrequested]` findings (its `[missing]` ones skip the position map and the filter and go straight to the Ticket alignment section of Step 6), CodeRabbit (every line Step 4 put into `findings.txt`), the second
+Collect findings from all five agents, Agent 8's `[unrequested]` findings (its `[missing]` ones skip the position map and the filter and go straight to the Ticket alignment section of Step 6), CodeRabbit (every line Step 4 put into `findings.txt`), the second
 vendor and any optional agents. Nobody's findings skip this step, and nobody's findings bypass it, except Agent 8's `[missing]`.
 
 1. **Deduplicate** — if two agents found the same issue, keep the one that cites the more specific
@@ -800,51 +798,29 @@ vendor and any optional agents. Nobody's findings skip this step, and nobody's f
    same thing do not add up to a confirmed one.
 2. **Position map** — build, once, the set of `(new_path, new_line)` pairs this change actually touches, and check every finding's cited `file:line` against it. Do not `grep` the saved diff for a line number: `grep` has no idea where one hunk ends and the next begins, so it confirms a number that belongs to a different hunk, a different file, or the `-` side of the same one.
    ```bash
-   git diff --unified=0 "<diff-spec>" | python3 -c '
-import re, sys
-path, line, hunk = None, 0, False
-for raw in sys.stdin:
-    if raw.startswith("diff --git "):
-        hunk = False
-    elif not hunk and raw.startswith("+++ "):
-        path = raw[6:].rstrip("\n")                  # strips "+++ b/"
-    elif raw.startswith("@@ "):
-        line = int(re.search(r"\+(\d+)", raw).group(1)); hunk = True
-    elif hunk and raw.startswith("+"):
-        print(f"{path}:{line}"); line += 1
-' | sort -u > "$CRDIR/positions.txt"
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/diff-map.py" positions --spec "<diff-spec>" --out "$CRDIR"
    ```
-   **Do not rewrite this in `awk`.** The command text you are executing went through argument
-   substitution before it reached you: an `awk` script written here as `substr($0, 7)` arrives as
-   `substr(<first argument>, 7)`, and `split($3, ...)` breaks the same way once a third argument is
-   passed. The map then comes out as `:42` lines with no file name — non-empty, so the
-   `POSITION MAP EMPTY` guard below does not fire, and every finding is dropped as out of scope. The
-   `hunk` flag is not decoration either: inside a hunk, a line reading `+++ b/…` is an added line of
-   content, not a file header. Python has no `$` for the substitution to touch.
-   `<diff-spec>` is the one Step 2 fixed **for this mode** — `origin/<base>...pr/<n>`, `origin/<t>...mr/<iid>`, `origin/<t>...origin/<s>`, `<base>...HEAD`, or bare `HEAD` in `current` mode. Substitute it; don't carry one mode's range into another, where it names a ref that doesn't exist. In `current` mode append the untracked files the same way Step 2 did, or every finding in a brand-new file falls outside the map:
-   ```bash
-   git ls-files --others --exclude-standard -z | while IFS= read -r -d '' f; do
-     git diff --no-index --unified=0 -- /dev/null "$f"
-   done | python3 -c '...same script...' | sort -u >> "$CRDIR/positions.txt"
-   ```
-   `--unified=0` is what makes the map exact: with no context lines, every `+` line in a hunk is a line the change introduced, counted from the hunk header's new-side start. A finding whose `file:line` is not in the map is out of scope — drop it, however many agents reported it — unless it is about code the change removed, which the map cannot hold (see "Findings on deleted lines" below). Reading-for-context is fine; reporting-on-unchanged-code is not.
+   It writes `$CRDIR/positions.txt`, one `path:line` per added line. Do not rebuild the map by hand, least of
+   all in `awk`: `$0` and `$3` in a command text are replaced by the command's arguments before it reaches you.
+   `<diff-spec>` is the one Step 2 fixed **for this mode** — `origin/<base>...pr/<n>`, `origin/<t>...mr/<iid>`, `origin/<t>...origin/<s>`, `<base>...HEAD`, or bare `HEAD` in `current` mode. Substitute it; don't carry one mode's range into another, where it names a ref that doesn't exist. In `current` mode add `--untracked`, or every finding in a brand-new file falls outside the map.
+   A finding whose `file:line` is not in the map is out of scope — drop it, however many agents reported it — unless it is about code the change removed, which the map cannot hold (see "Findings on deleted lines" below). Reading-for-context is fine; reporting-on-unchanged-code is not.
 
-   **With `--since`** the map is the intersection of two: lines the delta added **and** lines the
-   PR/MR itself adds. Build the delta map with the script above from `<sha>..<source-ref>` into
-   `$CRDIR/positions-delta.txt`, the PR/MR's own from `<base-ref>...<source-ref>` into
-   `$CRDIR/positions-own.txt`, then:
-   ```bash
-   grep -Fxf "$CRDIR/positions-own.txt" "$CRDIR/positions-delta.txt" > "$CRDIR/positions.txt"
-   ```
-   A line that reached the branch through a merge of the target is in the first map and not in the
-   second, so it drops out; a finding on it was never this PR/MR's to answer for.
+   **With `--since`** the map is the lines the delta added **and** the PR/MR itself adds: `<diff-spec>` is
+   `<sha>..<source-ref>`, and add `--own "<base-ref>...<source-ref>"`. A line that reached the branch
+   through a merge of the target is not the PR/MR's own, so it drops out; a finding on it was never this
+   PR/MR's to answer for.
+
+   **What the map cannot show** goes to `$CRDIR/unread.txt`: binary files, mode changes, symlinks,
+   submodules. No agent read them off the diff. Not empty → Step 6 names each one on its `Unread:` line, and
+   the review is `incomplete` in Step 8: a swapped `gradle-wrapper.jar` must not pass as reviewed.
 
    **Run the check, don't promise it.** Write the agents' finding lines to a file, one per line, and
    let the shipped script place them against the map. It is the same rule as below, executed instead
    of remembered:
    ```bash
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/filter-findings.py" \
-     --findings "$CRDIR/findings.txt" --positions "$CRDIR/positions.txt" --root "<repo-root>"
+     --findings "$CRDIR/findings.txt" --positions "$CRDIR/positions.txt" --root "<repo-root>" \
+     --touched "$CRDIR/touched.txt"
    ```
    `<repo-root>` is the worktree (or cwd) from "Repository root for agents" — the revision under
    review. Per finding it prints `[KEEP ]`, `[MOVED]` (the cited line was wrong, the quoted code was
@@ -875,11 +851,8 @@ for raw in sys.stdin:
    What the script does **not** decide: whether the quoted evidence actually supports the claim, and
    whether a Critical survives the falsifiability gate below. Those stay yours.
 
-   **An empty map is a broken map, not an empty change.** Step 2 already stopped the review if the diff was empty, so by here `positions.txt` has lines — unless the `git diff` above failed (a ref that doesn't exist in this mode is the usual cause, and it writes nothing to stdout while the error goes to stderr). Check it, and never let a failed map silently drop every finding:
-   ```bash
-   [ -s "$CRDIR/positions.txt" ] || echo "POSITION MAP EMPTY"
-   ```
-   On `POSITION MAP EMPTY`: do **not** apply the scope filter at all. Report the findings as the agents returned them, and open the report with one line saying the position map could not be built for `<diff-spec>`, so scope filtering was skipped and the findings are unverified. Never print "No issues found" off an empty map — that sentence must mean "agents found nothing", not "I discarded everything they found".
+   **An empty map is not an empty change.** Step 2 already stopped the review if the diff was empty. `POSITION MAP FAILED` (exit 2) means `git diff` failed, a ref that doesn't exist in this mode is the usual cause; `positions: 0 added line(s)` means the change adds no line. Never let either silently drop every finding:
+   On either, do **not** apply the scope filter at all. Report the findings as the agents returned them, and open the report with one line saying the position map is empty or could not be built for `<diff-spec>`, so scope filtering was skipped and the findings are unverified. Never print "No issues found" off an empty map — that sentence must mean "agents found nothing", not "I discarded everything they found".
 
    **Findings on deleted lines.** A removal can be the defect — a dropped permission check, a deleted null guard. Report it, but anchor it to a line that still exists in the new file: the nearest surviving line of the same hunk, normally the line right after the deletion. Quote the removed code in the finding body so the reader sees what went away. A finding with no surviving line to anchor to is posted on the removed line itself, on the old side of the diff.
 
@@ -942,6 +915,7 @@ Agent findings already arrive in the resolved language (via the `Language:` pref
 **Files:** N | **Lines:** +X / -Y | **Commits:** N
 **Reviewer rules:** `~/path/rules.md` | not applied — <reason>   ← only when `rules` is set; contradictions with the repo policy follow, one per line, quoting both
 **Incomplete:** <agent> did not finish (<reason>) — <what it checks> was not checked   ← one line per agent that failed twice in Step 4; no line when all returned
+**Unread:** `gradle/wrapper.jar` (binary), `run.sh` (mode 100644 -> 100755) — check by eye   ← every file in `$CRDIR/unread.txt`; no line when it is empty
 
 ### Critical
 
@@ -1008,7 +982,7 @@ and the second-vendor line.
 The last line names the PR/MR author and links the PR/MR, both from Step 2: `author.name`,
 `author.login` and `url` on GitHub; on GitLab, the name from `glab api … --jq .author.name` and the
 login and URL that `glab mr view` prints. These are the person who receives the findings and the place
-where they go. Give both name and login. A login such as `u18224` alone identifies nobody. Give only the
+where they go. Give both name and login. A login such as `x12345` alone identifies nobody. Give only the
 login when the forge returns no name. It
 stays last, after everything else, so a review in a side pane ends on it. Branch-diff and `current`
 modes have neither: drop the line there.
@@ -1030,7 +1004,8 @@ CodeRabbit: N findings, all dropped — <one line per finding with the reason> |
 
 When an agent failed twice in Step 4, this short form still opens with its `**Incomplete:**` line, the
 `Checked:` list names only the agents that returned, and the sentence reads `No issues found by the
-agents that ran.` — a review with an unchecked dimension is not a clean review.
+agents that ran.` — a review with an unchecked dimension is not a clean review. The `**Unread:**` line
+stays in the short form too.
 
 `$TKDIR` goes in the Cleanup next to `$CRDIR` (Step 2), never before Step 6 printed: Step 6 reads
 `$TKDIR/tickets.json`.
@@ -1070,7 +1045,7 @@ Each is one lowercase name (`[a-z0-9_-]`). The helper refuses the whole file ove
 sources in one field, brackets, another alphabet — because a posted marker cannot be corrected afterwards.
 
 `source`, `severity` and `class` never show in the thread. The helper writes them into a hidden marker at the end of
-the body (`<!-- combined-review v=1 source=… severity=… class=… | machine tag … keep it the last line of the comment -->`: the words after `|` tell whoever opens the comment for editing what the tag is), and `/review-stats` counts threads by it. Do
+the body (`<!-- combined-review v=1 source=… severity=… class=… rev=… full=… | machine tag … keep it the last line of the comment -->`: the words after `|` tell whoever opens the comment for editing what the tag is), and `/review-stats` counts threads by it. Do
 not write the marker into `body` yourself, and do not put any of the keys into the visible text because of it.
 
 Then post them all as inline, resolvable threads with the shipped helper for that forge. The threads
@@ -1099,6 +1074,14 @@ With `feedback: on`, add `--footer "<line>"` to the helper call: one line in the
 asking the reader to rate the finding, for example `👍 if this finding is valid, 👎 if it is not`. The helper
 puts it under every thread it posts. With `feedback: off` pass no `--footer`; the hidden marker is written
 either way, and a reaction left without being asked is counted the same.
+
+Add `--coverage full` when this review read everything up to `<head_sha>`: every one of the five agents
+returned, and the run was the whole PR/MR, or `--since <sha>` where `review-sweep.py baseline <number>`, run
+before posting, prints that very `<sha>` as a full review or your approval. Anything else — an agent that
+failed twice, `--since` from another revision or from "a thread from before the plugin recorded coverage", a
+note you post without a review — is `--coverage partial`. `/rereview` takes the revision of a full review as read
+and diffs from it, so a wrong `full` hides unread code; when in doubt, `partial`. An unavailable CodeRabbit
+or second vendor and files in `unread.txt` do not make it partial: those files are listed again each time.
 
 `$CRDIR` is the private temp dir from Step 2; if Cleanup already removed it (the user asks to post after the review ended), make a new one the same way (`umask 077`, `mktemp -d`), rebuild `positions.txt` in it with Step 5's map command, and run Cleanup again after posting — a fixed name like `/tmp/threads.json` is world-readable on a shared machine and is whatever a pre-planted symlink points at.
 
@@ -1187,7 +1170,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/set-review-status.py" <number> --forge <g
   skipped or failed it, or it was left out of the threads JSON. Also when Step 5 dropped or downgraded a finding only because text in the
   PR/MR (description, comment, commit message) called it intended: that text is the author's and must
   not lead to an approve. Name that finding in the report.
-- `incomplete` — an agent failed (the report says so), part of the diff was not reviewed, or the run was
+- `incomplete` — an agent failed (the report says so), part of the diff was not reviewed, `unread.txt` is not empty, or the run was
   `--since`: a delta is not the PR/MR.
 
 Between two values, pass the one lower in this list. An unavailable CodeRabbit or second vendor does

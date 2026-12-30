@@ -52,7 +52,7 @@ def test_jira_host_normalised():
 
 
 def test_branch_first():
-    assert m.extract_keys(m.DEFAULTS["key_pattern"], [("branch", "feature/CPT-1"), ("title", "DBANK-2")], ["branch", "title", "commits"]) == (["CPT-1"], "branch")
+    assert m.extract_keys(m.DEFAULTS["key_pattern"], [("branch", "feature/PROJ-1"), ("title", "DEMO-2")], ["branch", "title", "commits"]) == (["PROJ-1"], "branch")
 
 
 def test_fallback_to_commits():
@@ -260,10 +260,10 @@ def test_main_off_no_network():
     orig = m.make_getter
     m.make_getter = lambda *a, **k: (_ for _ in ()).throw(AssertionError("network"))
     try:
-        r = _run_main(["--branch", "feature/CPT-7", "--project-root", str(d), "--user-config", str(d / "u.md")])
+        r = _run_main(["--branch", "feature/PROJ-7", "--project-root", str(d), "--user-config", str(d / "u.md")])
     finally:
         m.make_getter = orig
-    assert r["keys"] == ["CPT-7"] and r["source"] == "branch" and r["tickets"] == [] and r["tracker"] == "off"
+    assert r["keys"] == ["PROJ-7"] and r["source"] == "branch" and r["tickets"] == [] and r["tracker"] == "off"
     assert r["notes"] == ["bad parent_depth, using 2"]
 
 
@@ -272,19 +272,19 @@ def test_main_errors_become_notes():
     d = pathlib.Path(tempfile.mkdtemp())
     u = d / "u.md"
     u.write_text("---\ntracker: jira\njira_host: h.example\ntoken_env: NOPE_TOKEN_X\nkey_pattern: [\n---")
-    r = _run_main(["--branch", "CPT-7", "--project-root", str(d), "--user-config", str(u)])
+    r = _run_main(["--branch", "PROJ-7", "--project-root", str(d), "--user-config", str(u)])
     assert "bad key_pattern" in r["notes"] and r["tickets"] == []
     u.write_text("---\ntracker: jira\njira_host: h.example\ntoken_env: NOPE_TOKEN_X\n---")
-    r = _run_main(["--branch", "CPT-7", "--project-root", str(d), "--user-config", str(u)])
-    assert r["notes"] == ["ticket CPT-7: no token: NOPE_TOKEN_X is empty, alignment skipped"]
+    r = _run_main(["--branch", "PROJ-7", "--project-root", str(d), "--user-config", str(u)])
+    assert r["notes"] == ["ticket PROJ-7: no token: NOPE_TOKEN_X is empty, alignment skipped"]
     u.write_text("---\ntracker: jira\ntoken_env: NOPE_TOKEN_X\n---")
     orig = m.make_getter
     m.make_getter = lambda *a, **k: (_ for _ in ()).throw(AssertionError("network"))
     try:
-        r = _run_main(["--branch", "CPT-7", "--project-root", str(d), "--user-config", str(u)])
+        r = _run_main(["--branch", "PROJ-7", "--project-root", str(d), "--user-config", str(u)])
     finally:
         m.make_getter = orig
-    assert r["notes"] == ["ticket CPT-7: jira_host is not set, alignment skipped"]
+    assert r["notes"] == ["ticket PROJ-7: jira_host is not set, alignment skipped"]
 
 
 def test_no_key_and_bad_config_notes():
@@ -305,9 +305,9 @@ def test_negative_depth_still_caps():
     u = d / "u.md"
     u.write_text("---\ntracker: jira\njira_host: h.example\ntoken_env: TT_TOKEN\nticket_fields: [d]\nparent_depth: -1\n---")
     orig = m.make_getter
-    m.make_getter, m.os.environ["TT_TOKEN"] = (lambda *a, **k: _fake({"CPT-1": {"d": "z" * 70000}})), "tok"
+    m.make_getter, m.os.environ["TT_TOKEN"] = (lambda *a, **k: _fake({"PROJ-1": {"d": "z" * 70000}})), "tok"
     try:
-        r = _run_main(["--branch", "CPT-1", "--project-root", str(d), "--user-config", str(u)])
+        r = _run_main(["--branch", "PROJ-1", "--project-root", str(d), "--user-config", str(u)])
     finally:
         m.make_getter = orig
         m.os.environ.pop("TT_TOKEN", None)
@@ -325,7 +325,7 @@ def test_setup_modes_via_main():
     m.make_getter, m.os.environ["TT_TOKEN"] = (lambda *a, **k: (lambda p: (_ for _ in ()).throw(RuntimeError("secret tok body")))), "tok"
     try:
         c = _run_main(["--check", "--project-root", str(d), "--user-config", str(u)])
-        s = _run_main(["--discover=CPT-1", "--project-root", str(d), "--user-config", str(u)])
+        s = _run_main(["--discover=PROJ-1", "--project-root", str(d), "--user-config", str(u)])
         u.write_text("---\ntoken_env: TT_TOKEN\n---")
         n = _run_main(["--check", "--project-root", str(d), "--user-config", str(u)])
     finally:
@@ -372,14 +372,14 @@ def _jira_main(get, tmp_name):
     orig, env = m.make_getter, m.os.environ.get("TT_TOKEN")
     m.make_getter, m.os.environ["TT_TOKEN"] = (lambda *a, **k: get), "tok"
     try:
-        return _run_main(["--branch", "CPT-1 CPT-2 CPT-3", "--project-root", str(d), "--user-config", str(u)])
+        return _run_main(["--branch", "PROJ-1 PROJ-2 PROJ-3", "--project-root", str(d), "--user-config", str(u)])
     finally:
         m.make_getter = orig
         m.os.environ.pop("TT_TOKEN", None)
 
 
 def test_caps_across_keys():
-    iss = {k: {"d": "z" * 16000, "parent": {"key": "P-1"}} for k in ("CPT-1", "CPT-2", "CPT-3")}
+    iss = {k: {"d": "z" * 16000, "parent": {"key": "P-1"}} for k in ("PROJ-1", "PROJ-2", "PROJ-3")}
     iss["P-1"] = {"d": "p" * 20000}
     r = _jira_main(_fake(iss), "x")
     roots = [t["fields"]["d"] for t in r["tickets"]]
@@ -391,25 +391,25 @@ def test_caps_across_keys():
 def test_branch_file():
     import tempfile
     d = pathlib.Path(tempfile.mkdtemp())
-    (d / "branch").write_text("feature/CPT-9\n")
+    (d / "branch").write_text("feature/PROJ-9\n")
     r = _run_main(["--branch-file", str(d / "branch"), "--project-root", str(d), "--user-config", str(d / "none.md")])
-    assert r["keys"] == ["CPT-9"] and r["source"] == "branch"
+    assert r["keys"] == ["PROJ-9"] and r["source"] == "branch"
 
 
 def test_unexpected_exception_note():
     def get(path):
         raise RuntimeError("secret tok body")
     r = _jira_main(get, "x")
-    assert r["tickets"] == [] and r["notes"][0] == "ticket CPT-1: RuntimeError, alignment skipped" and "tok" not in json.dumps(r)
+    assert r["tickets"] == [] and r["notes"][0] == "ticket PROJ-1: RuntimeError, alignment skipped" and "tok" not in json.dumps(r)
 
 def test_discover_lists_issue_fields():
     def get(path):
-        assert path == "/issue/CPT-1?expand=names"
+        assert path == "/issue/PROJ-1?expand=names"
         return {"names": {"parent": "Parent", "customfield_1": "Releases", "customfield_2": "Precondition", "summary": "Summary"},
                 "fields": {"summary": "Title", "parent": {"key": "P-1", "fields": {"summary": "Feature"}},
                            "customfield_1": [{"key": "R-1"}, {"key": "R-2"}], "customfield_2": "line1\n  line2 " + "x" * 80,
                            "labels": [], "customfield_3": None, "project": {"key": "CPT"}}}
-    r = m.discover("CPT-1", get)
+    r = m.discover("PROJ-1", get)
     assert r["issue_fields"] == [{"id": "parent", "name": "Parent", "example": "P-1 — Feature"}]
     assert r["text_fields"] == [{"id": "customfield_2", "name": "Precondition", "preview": ("line1 line2 " + "x" * 80)[:60]}] and r["notes"] == []
 
@@ -417,7 +417,7 @@ def test_discover_lists_issue_fields():
 
 def test_stacked_branch_names():
     # MR chains: feature/KEY-N targets feature/KEY-(N-1); the suffix is not part of the key
-    for b, k in [("feature/DBANK-2733-14", "DBANK-2733"), ("feature/VALK-1853_4", "VALK-1853")]:
+    for b, k in [("feature/DEMO-123-14", "DEMO-123"), ("feature/TEAM-456_4", "TEAM-456")]:
         assert m.extract_keys(m.DEFAULTS["key_pattern"], [("branch", b)], ["branch"]) == ([k], "branch")
 
 def test_invalid_keys():
@@ -433,14 +433,14 @@ def test_invalid_keys():
     orig, env = m.make_getter, m.os.environ.get("TT_TOKEN")
     m.make_getter, m.os.environ["TT_TOKEN"] = (lambda *a, **k: get), "tok"
     try:
-        r = _run_main(["--branch", "../x a;b CPT-1", "--project-root", str(d), "--user-config", str(u)])
+        r = _run_main(["--branch", "../x a;b PROJ-1", "--project-root", str(d), "--user-config", str(u)])
     finally:
         m.make_getter = orig
         m.os.environ.pop("TT_TOKEN", None)
-    assert r["keys"] == ["CPT-1"] and calls == ["/issue/CPT-1?fields=summary,issuetype,status,description,parent"]
+    assert r["keys"] == ["PROJ-1"] and calls == ["/issue/PROJ-1?fields=summary,issuetype,status,description,parent"]
     assert "ignored 2 key(s) from branch not in KEY-123 form" in r["notes"] and not any("a;b" in n or "../x" in n for n in r["notes"])
-    assert r["tickets"][0]["parents"] == [] and "ticket CPT-1: parent link is not a ticket key, not followed" in r["notes"]
-    assert "ticket CPT-1: field description not in the response" in r["notes"]
+    assert r["tickets"][0]["parents"] == [] and "ticket PROJ-1: parent link is not a ticket key, not followed" in r["notes"]
+    assert "ticket PROJ-1: field description not in the response" in r["notes"]
     calls.clear()
     r = m.discover("-x", get)
     assert calls == [] and r["notes"] == ["ignored key: not a ticket key"]
@@ -467,16 +467,16 @@ def test_404_source_falls_through():
     import tempfile
     d = pathlib.Path(tempfile.mkdtemp())
     (d / "t").write_text("Fix UTF-8 decoding in SHA-256 helper")
-    (d / "c").write_text("[CPT-77] fix decoding")
-    r = _main_with(JIRA, _fake({"CPT-77": {"description": "x"}}),
+    (d / "c").write_text("[PROJ-77] fix decoding")
+    r = _main_with(JIRA, _fake({"PROJ-77": {"description": "x"}}),
                    ["--branch", "mr/12", "--title-file", str(d / "t"), "--commits-file", str(d / "c")])
-    assert r["keys"] == ["CPT-77"] and r["source"] == "commits" and [t["key"] for t in r["tickets"]] == ["CPT-77"]
+    assert r["keys"] == ["PROJ-77"] and r["source"] == "commits" and [t["key"] for t in r["tickets"]] == ["PROJ-77"]
     assert "no key from title exists in Jira" in r["notes"]
 
 
 def test_keys_only_never_fetches():
-    r = _main_with(JIRA, lambda p: (_ for _ in ()).throw(AssertionError("network")), ["--branch", "feature/CPT-1", "--keys-only"])
-    assert r["keys"] == ["CPT-1"] and r["tickets"] == [] and r["notes"] == []
+    r = _main_with(JIRA, lambda p: (_ for _ in ()).throw(AssertionError("network")), ["--branch", "feature/PROJ-1", "--keys-only"])
+    assert r["keys"] == ["PROJ-1"] and r["tickets"] == [] and r["notes"] == []
 
 
 def test_parent_unexpected_error_keeps_root():
@@ -484,9 +484,9 @@ def test_parent_unexpected_error_keeps_root():
         if "/P-1" in path:
             raise m.http.client.IncompleteRead(b"")
         return {"fields": {"summary": "s", "description": "root text", "parent": {"key": "P-1"}}}
-    r = _main_with(JIRA, get, ["--branch", "CPT-1"])
-    assert [t["key"] for t in r["tickets"]] == ["CPT-1"] and r["tickets"][0]["fields"]["description"] == "root text"
-    assert r["notes"] == ["ticket CPT-1: parent P-1: IncompleteRead"]
+    r = _main_with(JIRA, get, ["--branch", "PROJ-1"])
+    assert [t["key"] for t in r["tickets"]] == ["PROJ-1"] and r["tickets"][0]["fields"]["description"] == "root text"
+    assert r["notes"] == ["ticket PROJ-1: parent P-1: IncompleteRead"]
     g = m.make_getter("h.example", "bearer", "", "tok", opener=lambda req, timeout: (_ for _ in ()).throw(m.http.client.IncompleteRead(b"")))
     try:
         g("/x")
@@ -529,8 +529,8 @@ def test_block_lists_quoted_command_auth_and_truncation_note():
     cfg, notes = m.load_config("---\njira_auth: Token\ntoken_env:\n---", "")
     assert cfg["jira_auth"] == "bearer" and notes == ["jira_auth is not bearer/basic; using bearer"]
     assert m.resolve_token(cfg, {})[1] == "no token: token_env and token_command are both empty"
-    r = _main_with(JIRA.replace("---\ntracker", "---\nticket_fields: [d]\ntracker"), _fake({"CPT-1": {"d": "z" * 70000}}), ["--branch", "CPT-1"])
-    assert "ticket text truncated by the size caps: CPT-1" in r["notes"]
+    r = _main_with(JIRA.replace("---\ntracker", "---\nticket_fields: [d]\ntracker"), _fake({"PROJ-1": {"d": "z" * 70000}}), ["--branch", "PROJ-1"])
+    assert "ticket text truncated by the size caps: PROJ-1" in r["notes"]
 
 def test_check_ok_and_fail():
     ok = m.make_getter("h.example", "bearer", "", "tok", opener=lambda req, timeout: _Resp(b'{"displayName": "Ivan"}'))
