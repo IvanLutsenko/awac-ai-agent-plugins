@@ -105,7 +105,8 @@ The new code gets a full `/review` pass — the five agents, CodeRabbit, the sec
 current diff, with findings kept only on lines added since the last revision you read in full: your
 approval, or a complete review by this plugin, which writes its revision into the hidden marker of the
 threads it posts. A comment typed by hand and a review an agent dropped out of do not count; with neither
-on record the whole PR/MR is read. A complete review that posted no thread leaves no marker, so without an
+on record the whole PR/MR is read, unless threads of 1.26–1.30 are there: those give a baseline of unknown
+completeness, and the report says so. A complete review that posted no thread leaves no marker, so without an
 approval the next pass reads that code once more. A rebase onto the target doesn't count as new code. A
 finding there holds back `+approve`; `+approve-anyway` overrides it. `-new` skips the pass and also holds
 back the approval.
@@ -473,8 +474,19 @@ Something missing or wrong in a release? Open an [issue](https://github.com/Ivan
   better is on record, the report says so, and a review that starts from one is recorded as partial. `/review-sweep` follows the same rule.
 - A push that only replaces a binary file, changes a file mode or puts a file back as in the target branch is
   not "no new code". Binary files, mode changes, symlinks and submodules are named on an `Unread:` line in
-  both commands, and the review is `incomplete` until you approve by hand. On GitHub an `incomplete` review
+  both commands, and the review is `incomplete`: approval is yours to give by hand, on every run while such
+  a file is in the PR/MR. On GitHub an `incomplete` review
   no longer holds back request changes for your open threads: request changes is not a baseline any more.
+- `/rereview`: a merge of the target resolved against it (the branch's side kept) is no longer "no new code"
+  when it undoes text lines of the target: they are listed. A file mode the author put back is listed too
+  when the target changed only the file's content.
+- Still read as "no new code", as before this release: a merge that drops a target change with no text line
+  (a binary, a mode, an empty file, a rename); a line the author deletes after the target moved it inside
+  the same file; a PR/MR pointed at another target branch without a push. `/review --since` and the sweep's
+  `merge_only` bucket do not look for target changes a merge undid at all.
+- A baseline of unknown completeness no longer turns into a full one: the sweep's plan names it and its
+  findings are posted as a partial review, `/rereview` from it does not approve on its own and holds `+approve` back, and `/review`
+  is `incomplete` and partial when the position map could not be built.
 - Findings in files with a space, brackets or non-Latin letters in the path, with `./` or an absolute path,
   are no longer dropped: `filter-findings.py` looks for the paths of the change itself.
 - The position maps moved from the command text into `scripts/diff-map.py`, with one set of `git diff` flags:

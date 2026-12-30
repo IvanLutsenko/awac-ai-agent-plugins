@@ -339,6 +339,8 @@ step approves code no reviewer saw.
 ```bash
 python3 "<this skill directory>/scripts/review-sweep.py" baseline <number> --forge <github|gitlab>   # --repo <group/project> when it is not origin's
 ```
+Run it once `/review` Step 2 (item 1 below) has fetched the change: the script looks each revision up in this
+clone, and before the fetch a `skipped:` line would not mean a rebase.
 It prints `baseline: <sha> (<why>)`: the newest of your approvals and of the full reviews recorded in your
 threads' hidden markers. Never take another one by hand: a comment typed on a later push, or a review an
 agent dropped out of, sits on code nobody read through. `<why>` goes into the report; "a thread from before
@@ -376,7 +378,9 @@ and the second vendor, the same worktree rules. In this order:
    `unread.txt` lists what no agent can read off the diff: binary files, mode changes, symlinks,
    submodules, over the whole PR/MR. Not empty → the report's `Unread:` line names each one, and whatever
    the verdict says Step 7 gets `incomplete` and holds approval back.
-3. **`/review` Steps 3–5** — CodeRabbit check, all agents, scoring and filtering. Three differences:
+3. **`/review` Steps 3–5** — CodeRabbit check, all agents, scoring and filtering. Do not run Step 5's own
+   `diff-map.py positions` call: it would delete `positions.new` and `removed.new` and put the full map
+   back. Three more differences:
    - every agent prompt carries, after the diff, whichever of the two lists is not empty: "Report only
      on these lines; read the rest of the diff for context:" with `positions.new`, and "Report also on
      what these removals did:" with `removed.new` (just "Report only on what these removals did" when
@@ -554,7 +558,8 @@ and say plainly in the summary which unfixed threads you closed, so the deferral
 ## Step 7 — Approve (opt-in)
 
 Only with `+approve` or an explicit ask, and only after Step 6. **Not** when Step 4b reported a finding,
-failed, left files unread, or was skipped with `-new`: say why approval was held back. `+approve-anyway` (or the user's explicit
+failed, left files unread, was skipped with `-new`, or started from "a thread from before the plugin recorded
+coverage" (your approve would record that review as read in full): say why approval was held back. `+approve-anyway` (or the user's explicit
 "approve anyway" in this session) overrides that — never a reply in the PR/MR.
 
 ```bash
@@ -645,7 +650,9 @@ python3 "<this skill directory>/scripts/set-review-status.py" <number> --forge <
 
 `--review` takes the values of `/review` Step 8, with its rules for choosing between them; "the review" is
 Step 4b here:
-- `clean` — everything since the baseline was reviewed, or there was no new code since it;
+- `clean` — everything since the baseline was reviewed, or there was no new code since it; never when the
+  baseline is "a thread from before the plugin recorded coverage": that run is `incomplete`, or its approve
+  would turn a review of unknown completeness into a baseline read in full;
 - `incomplete` also when Step 4b covered part of the new code, left files unread or was skipped with `-new`.
 
 `--hold` lists the open threads that ask nothing of the author, by the id Step 2 gave them (GitLab

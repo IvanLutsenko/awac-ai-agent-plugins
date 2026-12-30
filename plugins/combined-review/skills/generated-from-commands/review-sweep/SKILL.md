@@ -61,7 +61,7 @@ is not authenticated, an API call failed. Say which, and stop: an empty list aft
 not "nothing to review".
 
 The script sorts every PR/MR by the forge's own record — your reviewer state, your approvals, and the
-commit your threads were opened against — not by when you last wrote something. A reply posted after
+revision a full review of yours recorded in its threads — not by when you last wrote something. A reply posted after
 a push does not make that push reviewed.
 
 | Bucket | Meaning | What runs |
@@ -126,6 +126,7 @@ after Step 2 — Step 3 and Step 4 do not apply.
 
 In the resolved language. Per PR/MR that ran: number, title, bucket, the head SHA from the plan, then
 - findings with `path:line` — as the review reported them, not re-judged here;
+- its `Unread:` and `Incomplete:` lines, word for word — files and agents the review did not cover;
 - thread verdicts from `/rereview`;
 - proposed thread texts, by `voice` when it is set.
 
@@ -145,7 +146,8 @@ Close with:
 - not reviewed — every failed step, with the reason;
 - counts per bucket;
 - what needs the user's decision — disputes, holds;
-- approvals to propose: every step `ok`, no open threads of yours, no new findings. Other reviewers'
+- approvals to propose: every step `ok`, no open threads of yours, no new findings, no `Unread:` or
+  `Incomplete:` line and no baseline of unknown completeness in the plan's detail. Other reviewers'
   open threads do not block your approval — they are theirs to close;
 - what waits on authors, oldest first.
 
@@ -164,8 +166,11 @@ posts or discards them. Nothing is carried over to the next sweep: it reads the 
   python3 "<this skill directory>/scripts/post-gitlab-mr-threads.py" \
     --repo "<group/project>" --mr "<iid>" --threads "<threads.json>" --expected-head "<head from the plan>"
   ```
-  Add `--coverage full` when every review step of that PR/MR is `ok` and its report has no `Incomplete:` line
-  and no "not reviewed" / "not fully reviewed", else `--coverage partial` (`/review` Step 7 says what it is for).
+  Add `--coverage full` when the `/review` step of that PR/MR is `ok`, its own report has no `Incomplete:` line
+  and no "not reviewed" / "not fully reviewed" (the report of a `/rereview -new` step before it does not count),
+  it does not open with the line that the position map could not be built,
+  and the plan's detail for that PR/MR does not say `baseline: a thread from before the plugin recorded
+  coverage`; else `--coverage partial` (`/review` Step 7 says what it is for).
   `--expected-head` is the head from the plan, not a fresh read: the helper refuses if the branch
   moved since the review, and skips lines that already carry a thread.
 - **Replies** go into the existing thread, one per thread. The plan holds no thread ids, so fetch them,

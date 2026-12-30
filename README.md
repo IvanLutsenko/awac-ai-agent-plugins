@@ -144,6 +144,9 @@ Multi-agent code review with CodeRabbit CLI integration. 5 specialized agents �
 
 **Status:** ✅ Production Ready | **Version:** 1.31.0
 
+**What's New in 1.31:**
+- `/rereview` and `/review-sweep` diff from your approval or from a complete review recorded in your threads, not from the last thing you typed; binary files, mode changes, symlinks and submodules are named as `Unread:` and hold back an automatic approve; findings in files with unusual paths are no longer dropped.
+
 **What's New in 1.28:**
 - `status: on` (user config, off by default): `/review` and `/rereview` set your review status — request changes while a thread of yours is open, approve when none is and the review is clean and complete.
 

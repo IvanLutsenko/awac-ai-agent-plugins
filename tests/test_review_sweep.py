@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import importlib.util
 import io
+import os
 import stat
 import subprocess
 import signal
@@ -256,6 +257,44 @@ class BaselineTest(unittest.TestCase):
         first = {"body": tag("h2", 1), "author": {"login": "me"}, "createdAt": "2026-01-02", "originalCommit": {"oid": "h1"}}
         self.assertEqual(M.github_baselines("me", [], [{"first": {"nodes": [first]}}]), [])
 
+    def test_an_approval_of_someone_else_is_not_mine(self):
+        review = {"user": {"login": "other"}, "state": "APPROVED", "submitted_at": "2026-01-02T00:00:00Z", "commit_id": "h2"}
+        self.assertEqual(M.github_baselines("me", [review], []), [])
+        self.assertEqual(M.github_baselines("other", [review], []), [("h2", "your approval")])
+        note = {"author": {"username": "other"}, "system": True, "body": "approved this merge request", "created_at": "2026-01-02"}
+        versions = [{"head_commit_sha": "h2", "created_at": "2026-01-01"}]
+        self.assertEqual(M.gitlab_baselines("me", [{"notes": [note]}], versions), [])
+        self.assertEqual(M.gitlab_baselines("other", [{"notes": [note]}], versions), [("h2", "your approval")])
+
+    def test_the_plan_names_a_baseline_of_unknown_completeness(self):
+        old = {"body": tag(), "author": {"login": "me"}, "createdAt": "2026-01-02", "originalCommit": {"oid": "h1"}}
+        thread = {"isResolved": True, "first": {"nodes": [old]}, "last": {"nodes": [old]}}
+        pr = {"isDraft": False, "changedFiles": 1, "headRefOid": "h2"}
+        commits = [{"sha": "h1", "parents": []}, {"sha": "h2", "parents": [{"sha": "h1"}]}]
+        got = M.github_pr("me", pr, False, [], [thread], commits)
+        self.assertEqual((got["reviewed_sha"], got["unknown"]), ("h1", True))
+        bucket, detail, _ = M.classify(got)
+        self.assertEqual(bucket, "delta")
+        self.assertIn("baseline: " + M.UNKNOWN, M.noted(got, bucket, detail))
+        self.assertEqual(M.noted({**got, "unknown": False}, bucket, detail), detail)
+        self.assertEqual(M.noted(got, "review", ""), "")  # a full review follows: nothing to warn about
+        full = {**old, "body": tag("h1", 1)}
+        got = M.github_pr("me", pr, False, [], [{**thread, "first": {"nodes": [full]}}], commits)
+        self.assertFalse(got["unknown"])
+
+    def test_in_clone_asks_git(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+            for cmd in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c"]):
+                subprocess.run(["git", "-C", d, *cmd], env=env, check=True, capture_output=True)
+            here = os.getcwd()
+            os.chdir(d)
+            try:
+                self.assertTrue(M.in_clone("HEAD"))
+                self.assertFalse(M.in_clone("f" * 40))
+            finally:
+                os.chdir(here)
+
     def test_a_person_quoting_a_marker_did_not_review(self):
         for lead in ("> ", "see ", "`"):
             for rev in ((), ("ff", 1)):
@@ -313,6 +352,20 @@ class BaselineFromTheForgeTest(unittest.TestCase):
             return M.json.dumps([{"notes": [note]}] if "/discussions" in cmd[-1] else
                                 [{"head_commit_sha": "aa", "created_at": "2026-01-01T00:00:00Z"}])
         self.assertEqual(self.baseline("gitlab", answer), "baseline: aa (a full review)")
+
+    def test_repo_names_the_project_when_it_is_not_origins(self):
+        asked = []
+
+        def answer(cmd):
+            asked.append(cmd[-1])
+            return '{"username": "me"}' if cmd[-1] == "user" else "[]"
+        out = io.StringIO()
+        with mock.patch.object(M, "detect", return_value=("gitlab", "h", "o/r")), mock.patch.object(M, "sh", side_effect=answer), \
+                contextlib.redirect_stdout(out):
+            M.baseline(argparse.Namespace(number=7, forge=None, repo="g/other"))
+        paths = [p for p in asked if p != "user"]
+        self.assertTrue(paths and all(p.startswith("projects/g%2Fother/merge_requests/7/") for p in paths), paths)
+        self.assertTrue(out.getvalue().startswith("baseline: none"), out.getvalue())
 
 
 class RunTest(unittest.TestCase):
