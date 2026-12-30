@@ -21,6 +21,20 @@ teardown() { teardown_tracking_dir; }
   [[ "$msg" == *"active-project"* ]]
 }
 
+@test "recent tracking file is not an orphan in any time zone" {
+  create_tracking_file "active-project" "doing stuff"
+  for tz in Asia/Almaty America/New_York; do
+    result=$(hook_input "$TEST_DIR" | TZ=$tz "$HOOKS_DIR/session-startup.sh")
+    assert_json_field "$result" ".systemMessage" "Tracking active: active-project"
+  done
+}
+
+@test "stale tracking file is an orphan west of UTC too" {
+  create_tracking_file "stale-project" "old goal" "$(jq -nr 'now - 600 | todate')"
+  result=$(hook_input "$TEST_DIR" | TZ=America/New_York "$HOOKS_DIR/session-startup.sh")
+  assert_json_field "$result" ".systemMessage" "Orphan session [stale-project] saved to vault."
+}
+
 @test "stale tracking file (>300s) → orphan recovery" {
   # Create tracking file with old timestamp (10 minutes ago)
   if command -v gdate &>/dev/null; then

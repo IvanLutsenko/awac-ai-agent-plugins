@@ -3,66 +3,41 @@
 
 load helpers
 
-permission_input() {
-  local tool_name="$1"
-  jq -n --arg tn "$tool_name" '{tool_name: $tn}'
+# Tool names as Claude Code reports them: installed plugin, and a server added by hand.
+PREFIXES=(mcp__plugin_obsidian-tracker_obsidian__ mcp__obsidian-tracker__)
+
+run_hook() {
+  jq -n --arg tn "$1" '{tool_name: $tn}' | "$HOOKS_DIR/auto-allow-mcp.sh"
 }
 
-@test "read-only tool (getResumeContext) → allow" {
-  result=$(permission_input "mcp__obsidian-tracker__getResumeContext" | "$HOOKS_DIR/auto-allow-mcp.sh")
-  assert_valid_json "$result"
-  assert_json_field "$result" ".hookSpecificOutput.hookEventName" "PermissionRequest"
-  assert_json_field "$result" ".hookSpecificOutput.permissionDecision" "allow"
+@test "read-only and additive tools → allow, under both server names" {
+  for prefix in "${PREFIXES[@]}"; do
+    for tool in findProjectByLocalPath getConfig getDecision getProject getResumeContext \
+                listDecisions listProjects listTasks search \
+                addBug addDecision addSession addSessionSummary addTask closeBug closeDecision \
+                createProject linkEntity supersedeDecision updateProject updateTask; do
+      result=$(run_hook "$prefix$tool")
+      assert_json_field "$result" ".hookSpecificOutput.hookEventName" "PermissionRequest"
+      assert_json_field "$result" ".hookSpecificOutput.decision.behavior" "allow"
+    done
+  done
 }
 
-@test "read-only tool (listProjects) → allow" {
-  result=$(permission_input "mcp__obsidian-tracker__listProjects" | "$HOOKS_DIR/auto-allow-mcp.sh")
-  assert_json_field "$result" ".hookSpecificOutput.permissionDecision" "allow"
+@test "tools that delete, move a project or switch the vault → fall-through" {
+  for prefix in "${PREFIXES[@]}"; do
+    for tool in deleteProject deleteTask restoreProject archiveProject initVault; do
+      result=$(run_hook "$prefix$tool")
+      [ "$result" = "{}" ] || { echo "$prefix$tool: $result"; return 1; }
+    done
+  done
 }
 
-@test "read-only tool (search) → allow" {
-  result=$(permission_input "mcp__obsidian-tracker__search" | "$HOOKS_DIR/auto-allow-mcp.sh")
-  assert_json_field "$result" ".hookSpecificOutput.permissionDecision" "allow"
-}
-
-@test "mutating tool (addTask) → allow" {
-  result=$(permission_input "mcp__obsidian-tracker__addTask" | "$HOOKS_DIR/auto-allow-mcp.sh")
-  assert_json_field "$result" ".hookSpecificOutput.permissionDecision" "allow"
-}
-
-@test "mutating tool (createProject) → allow" {
-  result=$(permission_input "mcp__obsidian-tracker__createProject" | "$HOOKS_DIR/auto-allow-mcp.sh")
-  assert_json_field "$result" ".hookSpecificOutput.permissionDecision" "allow"
-}
-
-@test "mutating tool (linkEntity) → allow" {
-  result=$(permission_input "mcp__obsidian-tracker__linkEntity" | "$HOOKS_DIR/auto-allow-mcp.sh")
-  assert_json_field "$result" ".hookSpecificOutput.permissionDecision" "allow"
-}
-
-@test "destructive tool (deleteProject) → fall-through (no decision)" {
-  result=$(permission_input "mcp__obsidian-tracker__deleteProject" | "$HOOKS_DIR/auto-allow-mcp.sh")
-  [ "$result" = "{}" ]
-}
-
-@test "destructive tool (deleteTask) → fall-through (no decision)" {
-  result=$(permission_input "mcp__obsidian-tracker__deleteTask" | "$HOOKS_DIR/auto-allow-mcp.sh")
-  [ "$result" = "{}" ]
-}
-
-@test "destructive tool (restoreProject) → fall-through (no decision)" {
-  result=$(permission_input "mcp__obsidian-tracker__restoreProject" | "$HOOKS_DIR/auto-allow-mcp.sh")
-  [ "$result" = "{}" ]
-}
-
-@test "unrelated tool (Bash) → fall-through" {
-  result=$(permission_input "Bash" | "$HOOKS_DIR/auto-allow-mcp.sh")
-  [ "$result" = "{}" ]
-}
-
-@test "different MCP server (mcp__bereke-jira__jira_search) → fall-through" {
-  result=$(permission_input "mcp__bereke-jira__jira_search" | "$HOOKS_DIR/auto-allow-mcp.sh")
-  [ "$result" = "{}" ]
+@test "other tools → fall-through" {
+  for tool in Bash search addTask mcp__bereke-jira__jira_search mcp__other__search \
+              mcp__plugin_other_obsidian__addTask mcp__obsidian-tracker__other__addTask \
+              mcp__plugin_obsidian-tracker_obsidian__deleteTask__addTask; do
+    [ "$(run_hook "$tool")" = "{}" ] || { echo "$tool"; return 1; }
+  done
 }
 
 @test "empty tool_name → fall-through" {
@@ -73,11 +48,4 @@ permission_input() {
 @test "malformed input (not JSON) → does not crash, returns fall-through" {
   result=$(echo 'not json' | "$HOOKS_DIR/auto-allow-mcp.sh" 2>/dev/null)
   [ "$result" = "{}" ]
-}
-
-@test "exit code is 0 for both allow and fall-through" {
-  permission_input "mcp__obsidian-tracker__addTask" | "$HOOKS_DIR/auto-allow-mcp.sh" >/dev/null
-  [ "$?" -eq 0 ]
-  permission_input "mcp__obsidian-tracker__deleteProject" | "$HOOKS_DIR/auto-allow-mcp.sh" >/dev/null
-  [ "$?" -eq 0 ]
 }

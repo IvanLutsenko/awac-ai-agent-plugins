@@ -80,8 +80,8 @@ Session + structured summary saved to Obsidian
 | Hook | Trigger | Type | Action |
 |------|---------|------|--------|
 | PreCompact | Before context compression | command | Feeds tracking state to the compaction summarizer so it survives compaction |
-| PermissionRequest | obsidian-tracker MCP tool call | command | Auto-allows non-destructive tools; `deleteProject`/`deleteTask`/`restoreProject` still prompt |
-| SessionStart:clear | `/clear` | command | Saves raw session to vault, then nudges Claude via `systemMessage` to enrich it with a semantic summary |
+| PermissionRequest | obsidian-tracker MCP tool call | command | Auto-allows read-only and additive tools; `deleteProject`/`deleteTask`/`archiveProject`/`restoreProject`/`initVault` are left to your permission settings |
+| SessionStart:clear | `/clear` | command | Saves raw session to vault, then asks Claude via `additionalContext` to enrich it with a semantic summary |
 | SessionStart:compact\|resume | Context compact, resume | command | Remind about active tracking |
 | SessionStart:startup | Fresh session | command | Orphan recovery + auto-detect project via `findProjectByLocalPath` |
 | PostToolUse:TodoWrite | TodoWrite | prompt | Records completed todos to tracking file |
@@ -142,7 +142,7 @@ Located at `.claude/obsidian-tracking.json`:
 
 ## Permissions
 
-The plugin auto-allows non-destructive MCP tools via a `PermissionRequest` hook (`hooks/auto-allow-mcp.sh`) — no manual approval needed for the operations below. Destructive tools always fall through to the default permission flow and require explicit user approval.
+The plugin auto-allows read-only and additive MCP tools via a `PermissionRequest` hook (`hooks/auto-allow-mcp.sh`) — no manual approval needed for the operations below. Every other tool falls through to the default permission flow.
 
 ### Auto-allowed (read-only)
 
@@ -153,7 +153,6 @@ The plugin auto-allows non-destructive MCP tools via a `PermissionRequest` hook 
 | `getDecision` | Get decision details by ID |
 | `getProject` | Get project details |
 | `getResumeContext` | Aggregate last session, tasks, bugs, decisions |
-| `initVault` | Initialize with vault path |
 | `listDecisions` | List decisions, optionally filtered by status |
 | `listProjects` | List all projects |
 | `listTasks` | List tasks with board statuses |
@@ -168,7 +167,6 @@ The plugin auto-allows non-destructive MCP tools via a `PermissionRequest` hook 
 | `addSession` | Add session log |
 | `addSessionSummary` | Create structured session summary |
 | `addTask` | Create task with auto-increment ID + kanban board |
-| `archiveProject` | Archive a project (move to `_archive/`) |
 | `closeBug` | Close a bug report |
 | `closeDecision` | Close a decision |
 | `createProject` | Create new project |
@@ -177,27 +175,27 @@ The plugin auto-allows non-destructive MCP tools via a `PermissionRequest` hook 
 | `updateProject` | Update description, status, or append README context |
 | `updateTask` | Move task between kanban columns |
 
-### Always asks (destructive)
+### Not auto-allowed
 
 | Tool | Description |
 |------|-------------|
 | `deleteProject` | Permanently delete a project |
 | `deleteTask` | Delete task from project and board |
+| `archiveProject` | Archive a project (moves the whole folder to `_archive/`) |
 | `restoreProject` | Restore an archived project |
+| `initVault` | Set the vault path — for every running session at once |
+
+The plugin's own slash commands pre-approve some of these tools while the command runs (`allowed-tools` in `commands/*.md`).
 
 ### Overriding the policy
 
-The hook only **adds** an `allow` decision — it does not override `deny`/`ask` rules from your settings. To force a prompt for any auto-allowed tool, add it to `ask` (or `deny` to block) in `~/.claude/settings.json`:
+A `deny` rule in `~/.claude/settings.json` always wins over the hook. An `ask` rule may not: the hook answers permission prompts, and Claude Code documents precedence for `deny` only.
 
 ```json
 {
   "permissions": {
-    "ask": [
-      "mcp__obsidian-tracker__addTask",
-      "mcp__obsidian-tracker__createProject"
-    ],
     "deny": [
-      "mcp__obsidian-tracker__archiveProject"
+      "mcp__plugin_obsidian-tracker_obsidian__createProject"
     ]
   }
 }
@@ -243,9 +241,16 @@ To disable auto-allow entirely, disable the plugin or remove the `PermissionRequ
 
 ## Version
 
-4.5.5
+4.5.6
 
 ## Changelog
+
+### 4.5.6
+- **Fixed:** commits are tracked. `track-commit.sh` read `tool_output`, but the event field is `tool_response`, so no commit was ever recorded. The hash now comes only from git's own `[branch hash]` line.
+- **Fixed:** the `PermissionRequest` hook works for the installed plugin: it knows the `mcp__plugin_obsidian-tracker_obsidian__*` names and returns `decision.behavior`, the format this event reads. `initVault` and `archiveProject` are no longer on the auto-allow list.
+- **Fixed:** a fresh session is no longer reported as an orphan outside UTC: `session-startup.sh` read the UTC start time as local time.
+- **Fixed:** after `/clear` the request to write a session summary reaches Claude (`additionalContext`); before, only the user saw it. If the session could not be written to the vault, the tracking file stays.
+- **Fixed:** hook tests use a temporary `HOME` and no longer overwrite the real `~/.config/obsidian-tracker/config.json`.
 
 ### 4.5.5
 - **Fixed:** Codex: no more duplicate skills. Codex turns every `commands/*.md` it can parse into a `source-command-*` skill of its own at install time, so 17 of the 19 commands showed up twice, next to the skill generated from the same command. The Codex manifest now declares `"commands": []`, which switches that migration off. Claude Code behaviour is unchanged.

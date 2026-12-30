@@ -244,10 +244,14 @@ Project tracking, task management with kanban boards, bug logging, decision reco
 /track-stop                 # Save session to Obsidian
 ```
 
-**Status:** ✅ Production Ready | **Version:** 4.5.5
+**Status:** ✅ Production Ready | **Version:** 4.5.6
 
-**What's New in 4.5.5:**
-- Codex: no more duplicate skills. Codex turns every `commands/*.md` it can parse into a `source-command-*` skill of its own at install time, so 17 of the 19 commands showed up twice, next to the skill generated from the same command. The Codex manifest now declares `"commands": []`, which switches that migration off. Claude Code behaviour is unchanged.
+**What's New in 4.5.6:**
+- **Fixed:** commits are tracked. `track-commit.sh` read `tool_output`, but the event field is `tool_response`, so no commit was ever recorded. The hash now comes only from git's own `[branch hash]` line.
+- **Fixed:** the `PermissionRequest` hook works for the installed plugin: it knows the `mcp__plugin_obsidian-tracker_obsidian__*` names and returns `decision.behavior`, the format this event reads. `initVault` and `archiveProject` are no longer on the auto-allow list.
+- **Fixed:** a fresh session is no longer reported as an orphan outside UTC: `session-startup.sh` read the UTC start time as local time.
+- **Fixed:** after `/clear` the request to write a session summary reaches Claude (`additionalContext`); before, only the user saw it. If the session could not be written to the vault, the tracking file stays.
+- **Fixed:** hook tests use a temporary `HOME` and no longer overwrite the real `~/.config/obsidian-tracker/config.json`.
 
 **Features:**
 - Auto-tracking via hooks (PreCompact, SessionStart, PostToolUse)

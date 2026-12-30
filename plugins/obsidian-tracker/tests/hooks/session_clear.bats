@@ -10,8 +10,8 @@ setup() {
   VAULT_DIR="$(mktemp -d)"
   CONFIG_DIR="$HOME/.config/obsidian-tracker"
   CONFIG_FILE="$CONFIG_DIR/config.json"
-  # Backup real config if exists
-  [ -f "$CONFIG_FILE" ] && cp "$CONFIG_FILE" "${CONFIG_FILE}.bak"
+  # Never write the fixture into the real config, even if helpers.bash breaks
+  [[ "$CONFIG_FILE" == "$BATS_TEST_TMPDIR"/* ]] || return 1
   mkdir -p "$CONFIG_DIR"
   echo "{\"vaultPath\":\"$VAULT_DIR\",\"initialized\":true}" > "$CONFIG_FILE"
 }
@@ -19,12 +19,6 @@ setup() {
 teardown() {
   teardown_tracking_dir
   rm -rf "$VAULT_DIR"
-  # Restore real config
-  if [ -f "${CONFIG_FILE}.bak" ]; then
-    mv "${CONFIG_FILE}.bak" "$CONFIG_FILE"
-  else
-    rm -f "$CONFIG_FILE"
-  fi
 }
 
 setup_vault_project() {
@@ -40,12 +34,13 @@ setup_vault_project() {
   [ "$result" = "{}" ]
 }
 
-@test "tracking file exists + vault project → returns systemMessage" {
+@test "tracking file exists + vault project → asks the model for a summary via additionalContext" {
   create_tracking_file "test-project" "fix bugs"
   setup_vault_project "test-project"
   result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh")
   assert_valid_json "$result"
-  assert_json_has "$result" '.systemMessage'
+  assert_json_field "$result" '.hookSpecificOutput.hookEventName' "SessionStart"
+  [[ "$(echo "$result" | jq -r '.hookSpecificOutput.additionalContext')" == *addSessionSummary* ]]
 }
 
 @test "writes session entry to vault" {
@@ -73,6 +68,16 @@ setup_vault_project() {
   [ -f "$TRACKING_DIR/obsidian-session-saved.json" ]
 }
 
+@test "session file cannot be written → returns {}, tracking file stays" {
+  create_tracking_file "test-project" "fix bugs"
+  setup_vault_project "test-project"
+  mkdir "$VAULT_DIR/test-project/Sessions/Session - $(date -u +%Y-%m-%d).md"
+  result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh" 2>/dev/null)
+  [ "$result" = "{}" ]
+  [ -f "$TRACKING_FILE" ]
+  [ ! -f "$TRACKING_DIR/obsidian-session-saved.json" ]
+}
+
 @test "project dir not found → returns {}, tracking file stays" {
   create_tracking_file "nonexistent-project"
   result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh")
@@ -84,14 +89,6 @@ setup_vault_project() {
   echo '{"project":"","goal":"x","actions":[],"startedAt":"2026-01-01T00:00:00Z"}' > "$TRACKING_FILE"
   result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh")
   [ "$result" = "{}" ]
-}
-
-@test "no hookSpecificOutput" {
-  create_tracking_file "test-project"
-  setup_vault_project "test-project"
-  result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh")
-  has_hso=$(echo "$result" | jq 'has("hookSpecificOutput")')
-  [ "$has_hso" = "false" ]
 }
 
 @test "format contract: entry structure matches mcp renderSessionEntry golden" {
