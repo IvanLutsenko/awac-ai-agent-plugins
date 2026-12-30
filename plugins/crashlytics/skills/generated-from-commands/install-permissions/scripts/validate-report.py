@@ -28,10 +28,8 @@ import argparse
 import re
 import sys
 
-PLACEHOLDER_RE = re.compile(
-    r'\b(TBD|TODO|N/?A|UNKNOWN|PLACEHOLDER|FILL\s+IN|TO\s+BE\s+DETERMINED)\b',
-    re.IGNORECASE,
-)
+_PLACEHOLDERS = r'TBD|TODO|N/?A|UNKNOWN|PLACEHOLDER|FILL\s+IN|TO\s+BE\s+DETERMINED'
+PLACEHOLDER_RE = re.compile(r'\b({})\b'.format(_PLACEHOLDERS), re.IGNORECASE)
 
 VALID_COMPONENTS = {'ui', 'network', 'database', 'services', 'background', 'business'}
 
@@ -170,7 +168,38 @@ _HEADER_RE = re.compile(r'^(#{2,3})\s+(.+)$')
 # bold-only header: line is entirely **Text** or **Text:**  (no other content)
 _BOLD_HEADER_RE = re.compile(r'^\*\*([^*]+?)\*\*\s*:?\s*$')
 _INLINE_HEADER_RE = re.compile(r'^\*\*([^*]+?):?\*\*\s*:?\s*(\S.*)$')
+_REMARK_RE = re.compile(r'^(\*\*[^*(]+?)\s*(\*\*)?\s*\([^()]*\)')
 _SECTION_LABELS = {a for aliases in SECTION_ALIASES.values() for a in aliases}
+
+
+# A header starts with an alias as whole words (plural allowed).
+_STARTS_RE = {key: re.compile(r'(?:{})s?(?!\w)'.format('|'.join(map(re.escape, aliases))))
+              for key, aliases in SECTION_ALIASES.items()}
+
+
+def _header(line):
+    """(name, level, text on the same line) of a header line, or None."""
+    m = _HEADER_RE.match(line)
+    if m:
+        return m.group(2).strip().lower(), len(m.group(1)), None
+    m = _BOLD_HEADER_RE.match(line.strip())
+    if m:
+        return m.group(1).strip().lower(), 4, None
+    # `**Context & Prevention** (MANDATORY ...):`, `**Root cause (technical)**: ...`: the remark is not
+    # a part of the label. Under other labels it may be the value: `**Assignee** (John Smith, git blame ...)`.
+    line = line.strip()
+    bare = _REMARK_RE.sub(r'\1\2', line)
+    if any(_STARTS_RE[key].match(bare[2:].lower()) for key in ('context_prev', 'root_cause', 'proposed_fix')):
+        line = bare
+        m = _BOLD_HEADER_RE.match(line)
+        if m:
+            return m.group(1).strip().lower(), 4, None
+    # `**Assignee**: Jane Doe` - label and value on one line (live agent format).
+    # Only known section labels, so bold emphasis inside prose stays body text.
+    m = _INLINE_HEADER_RE.match(line)
+    if m and m.group(1).strip().lower() in _SECTION_LABELS:
+        return m.group(1).strip().lower(), 4, m.group(2)
+    return None
 
 
 def split_sections(text):
@@ -178,43 +207,34 @@ def split_sections(text):
     AND bold-only header lines (`**Basic info:**` / `**Базовая информация:**`).
 
     Forensics agents use `**Bold:**` lines as subheaders inside a `### Crash:`
-    parent section — those need to be addressable too.
+    parent section - those need to be addressable too. A known section also keeps
+    the text under its own subheadings (`### Root cause`, `**Technical explanation:**`),
+    up to a header of its level or of another known section. All bold lines are of one
+    level, so inside a bold Root cause or Proposed fix an unknown one is a subheading.
+    shortcut: an empty bold Root cause takes the text of an unknown bold section after it.
     """
     sections = {}
-    current = None
-    lines = []
-
-    def flush(name, body_lines):
-        if name is None:
-            return
+    own = []                      # lines of the last header
+    parent, level, key = None, 0, None  # the known section around it: lines, level, SECTION_ALIASES key
+    for line in text.split('\n'):
+        header = _header(line)
+        if header is None:
+            own.append(line)
+            if parent is not None and parent is not own:
+                parent.append(line)
+            continue
+        name, depth, rest = header
+        own = [rest] if rest else []
         # first-write-wins: the JIRA Brief repeats labels (`**Assignee**: ...`)
         # and must not overwrite the detailed section.
-        sections.setdefault(name, '\n'.join(body_lines))
-
-    for line in text.split('\n'):
-        m = _HEADER_RE.match(line)
-        if m:
-            flush(current, lines)
-            current = m.group(2).strip().lower()
-            lines = []
-            continue
-        bm = _BOLD_HEADER_RE.match(line.strip())
-        if bm:
-            flush(current, lines)
-            current = bm.group(1).strip().lower()
-            lines = []
-            continue
-        # `**Assignee**: Jane Doe` — label and value on one line (live agent format).
-        # Only known section labels, so bold emphasis inside prose stays body text.
-        im = _INLINE_HEADER_RE.match(line.strip())
-        if im and im.group(1).strip().lower() in _SECTION_LABELS:
-            flush(current, lines)
-            current = im.group(1).strip().lower()
-            lines = [im.group(2)]
-            continue
-        lines.append(line)
-    flush(current, lines)
-    return sections
+        sections.setdefault(name, own)
+        known = 'jira' if 'jira brief' in name else next((k for k, r in _STARTS_RE.items() if r.match(name)), None)
+        subheading = known is None and depth == level == 4 and key in ('root_cause', 'proposed_fix')
+        if parent is None or depth <= level and not subheading or known not in (None, key):
+            parent, level, key = (own, depth, known) if known else (None, 0, None)
+        else:
+            parent.append(line)
+    return {name: '\n'.join(lines) for name, lines in sections.items()}
 
 
 # `### Crash: NPE in BasicAuthInterceptor` is a title: a class name in it is not a section.
@@ -222,12 +242,10 @@ _TITLE_RE = re.compile(r'(?:{})\s*:\s*\S'.format('|'.join(JIRA_FIELD_ALIASES['Cr
 
 
 def find_section(sections, key):
-    """Return content of the section for `key`: a header that starts with an alias as
-    whole words (plural allowed) wins over one that only contains it."""
-    aliases = SECTION_ALIASES[key]
-    starts = re.compile(r'(?:{})s?(?!\w)'.format('|'.join(map(re.escape, aliases))))
+    """Return content of the section for `key`: a header that starts with an alias
+    wins over one that only contains it."""
     headers = [h for h in sections if not _TITLE_RE.match(h)]
-    for matches in (starts.match, lambda h: any(a in h for a in aliases)):
+    for matches in (_STARTS_RE[key].match, lambda h: any(a in h for a in SECTION_ALIASES[key])):
         for header in headers:
             if matches(header):
                 return sections[header]
@@ -356,10 +374,11 @@ def chk_executed_commands(sections):
 
 def chk_root_cause(sections):
     """Semantic check: >=2 sentences of technical explanation, >=15 words."""
-    s = find_section(sections, 'root_cause')
-    if not s or not s.strip():
+    parts = re.split(r'(?m)^\*\*[^*\n]+\*\*\s*:?\s*$', find_section(sections, 'root_cause') or '')  # by subheadings
+    s = '\n'.join(parts)
+    if not s.strip():
         return 'MISSING'
-    if is_placeholder_only(s):
+    if is_placeholder_only(parts[0]) or is_placeholder_only(s):
         return 'NEEDS_REVIEW'
     if word_count(s) < 15:
         return 'NEEDS_REVIEW'
@@ -373,38 +392,48 @@ _FENCE_RE = re.compile(r'(?m)^[ \t]*```')
 _BLOCK_RE = re.compile(r'(?ms)^[ \t]*```[^\n]*\n(.*?)^[ \t]*```')
 
 
-def _label_re(tokens):
-    """A label line: `Before:`, `**Before:**`, `1. Before:`, `Current code (before):`,
-    `// Before: x`, `<!-- Before: x -->`. Group `tail`: what follows the word."""
-    return re.compile(r'(?im)^(?:[^\w\n`]|\d+[.)])*(?:{0})\b(?P<tail>.*)$|^[^\n`]*\b(?:{0})\)?\**:\**[ \t]*$'
-                      .format('|'.join(tokens)))
+# Code on a comment label line: `// Before: card.number`, not `// Before: crashes in Card.java:45`.
+# shortcut: goes by punctuation, so prose with `=` or `x()` counts as code; parse the language if that shows up.
+_CODE_RE = re.compile(r'^\W*(?:return|throw)\b|!!|\?:|[={}\[\]]|\w\(|;\s*$|\w{2}[?!]*\.(?!(?:java|kts?|swift|mm?|xml)\b)[^\W\d]')
+
+
+def _labels(body, tokens):
+    """Label lines: `Before:`, `**Before:**`, `1. Before:`, `Current code (before):`, `// Before: x`.
+    A sentence that opens with the word ("After login the card ...") is one only when there is
+    no such line. Group `tail`: what follows the word."""
+    word = r'(?im)^(?:[^\w\n`]|\d+[.)])*(?:{})\b'.format('|'.join(tokens))
+    line_end = r'^[^\n`]*\b(?:{})\)?\**:\**[ \t]*$'.format('|'.join(tokens))
+    return (list(re.finditer(word + r'(?P<tail>[ \t]*(?:[^\w\s,].*)?)$|' + line_end, body))
+            or list(re.finditer(word + r'(?P<tail>.*)$', body)))
 
 
 def _has_code_under(body, tokens, other_tokens):
     """Is there a non-empty code block under the label, or, when the label is a comment
     inside a block, code from it to the next label or the end of that block?"""
-    for label in _label_re(tokens).finditer(body):
-        rest = body[label.end():]
+    labels = _labels(body, tokens)
+    others = [m.start() for m in _labels(body, other_tokens)]
+    for label in labels:
         if len(_FENCE_RE.findall(body[:label.start()])) % 2 == 0:  # the label stands outside a block
-            block = _BLOCK_RE.search(rest)
-            other = _label_re(other_tokens).search(rest)
-            code = block.group(1) if block and not (other and other.start() < block.start()) else ''
+            block = _BLOCK_RE.search(body, label.end())
+            between = body[label.end():block.start()] if block else ''
+            borrowed = any(label.end() <= o < block.start() for o in others) if block else True
+            # `**Unit test to add:**` after an empty `After:` has a block of its own.
+            code = '' if borrowed or re.search(r'(?m)^\*\*[^*\n]+(?::\*\*|\*\*:)[ \t]*$', between) else block.group(1)
         else:
-            following = _FENCE_RE.split(rest)[0]
-            other = _label_re(tokens + other_tokens).search(following)
-            code = re.sub(r'^\W+$', '', label['tail'] or '') + following[:other.start() if other else None]
+            fence = _FENCE_RE.search(body, label.end())
+            ends = [fence.start() if fence else len(body), *others, *(m.start() for m in labels)]
+            tail = re.sub(r'^\s*\([^)]*\)', '', label['tail'] or '')  # a remark: `// Before (crashes here)`
+            code = (tail if _CODE_RE.search(tail) else '') + body[label.end():min(e for e in ends if e >= label.end())]
         if code.strip():
             return True
     return False
 
 
 def _chk_fix(sections, tokens, other_tokens):
-    # Bold-only split may peel `**Before:**`/`**After:**` into their own sections.
-    for header, body in sections.items():
-        if header.strip(': ') in tokens and any(code.strip() for code in _BLOCK_RE.findall(body)):
-            return 'OK'
-    s = find_section(sections, 'proposed_fix')
-    return 'OK' if s and _has_code_under(s, tokens, other_tokens) else 'MISSING'
+    # Before/After may be headers of their own, outside a "Proposed fix" section.
+    bodies = [f'{tokens[0]}:\n{body}' for header, body in sections.items() if header.strip(': ') in tokens]
+    bodies.append(find_section(sections, 'proposed_fix') or '')
+    return 'OK' if any(_has_code_under(body, tokens, other_tokens) for body in bodies) else 'MISSING'
 
 
 def chk_fix_before(sections):
@@ -415,21 +444,55 @@ def chk_fix_after(sections):
     return _chk_fix(sections, AFTER_TOKENS, BEFORE_TOKENS)
 
 
+# In a brief the next field follows the assignee: `**Problem**: ...`.
+_NEXT_FIELD_RE = re.compile(r'(?im)^\s*\*\*(?:{})\b'.format(
+    '|'.join(re.escape(a) for field, aliases in JIRA_FIELD_ALIASES.items() if field != 'Assignee' for a in aliases)))
+# Words that say no one is named; `_TBD_` too, so `_` is not a part of the word here.
+_NOBODY = (
+    r'(?<![^\W_])(?:{}|UNASSIGNED|UNDETERMINED|NOT\s+(?:YET\s+)?(?:DETERMINED|IDENTIFIED|ASSIGNED|KNOWN|AVAILABLE)|'
+    r'(?:CAN\s?NOT|COULD\s+NOT|COULDN.T|UNABLE\s+TO)\s+(?:BE\s+)?(?:DETERMINE|IDENTIFY|IDENTIFIE)D?|NO\s+(?:CLEAR\s+)?(?:OWNER|ASSIGNEE)|'
+    r'NONE(?=[^\w\n]*(?:\(|\n|$))|\?\?+|НЕИЗВЕСТ\w*|НЕ\s+(?:УДАЛОСЬ\s+)?(?:ОПРЕДЕЛ|НАЗНАЧ|УСТАНОВ)\w*)(?![^\W_])'
+).format(_PLACEHOLDERS)
+_NOBODY_RE = re.compile(_NOBODY, re.IGNORECASE)
+# A field next to the person: `Alternative: N/A` says nothing about the assignee.
+_EMPTY_SIDE_FIELD_RE = re.compile(
+    r'\b(?:alternativ|backup|secondary|team|login|e-?mail|reviewer|альтернатив|команд|логин|почт|ревьюер)\w*[^:\n]*:[^\w\n?]*'
+    + _NOBODY + r'[^\n]*', re.IGNORECASE)
+_PERSON_LABEL_RE = re.compile(r'(?i)^\W*(?:name|developer|owner|primary|author|имя|разработчик|ответственный|автор)\b[^:(]*:')
+# `jsmith`, `**jsmith** - ...`, `jsmith (blame: A.kt:21)`, `by jsmith (git blame: A.java:45)`.
+_LOGIN_RE = re.compile(r'(?i)^\W*(?!(?:name|developer|owner|primary|author)\b)\w+(?:[.@-]\w+)*[*`\]]*\.?\s*(?:[-\u2013\u2014(<,;].*)?$|'
+                       r'\w\W{0,5}\(git\s+(?:blame|log)\b[^\n]*\d')
+
+
+def _drop_nobody(line):
+    """The line without its "no one" clause: `John Smith (...), alternative: N/A` -> `John Smith (...),`."""
+    m = _NOBODY_RE.search(line)
+    return ''.join(re.split(r'([,;()]|\.\s|\s[-/\u2013\u2014]\s)', line[:m.start()])[:-1]) if m else line
+
+
+def _names_someone(line):
+    """Is there a person on the line, its "no one" clause left out: "John Smith" or a login?
+    shortcut: two capitalised words, or one word before a dash, a comma or a bracket, count as
+    a name, so `Mobile Team - TBD` passes; check against git authors if that shows up."""
+    line = _PERSON_LABEL_RE.sub('', _drop_nobody(line))
+    words = [w.lstrip('*_-[`') for w in re.sub(r'(?i)\bgit\s+(?:blame|log)\b', '', line).split()]
+    return any(a[:1].isupper() and b[:1].isupper() for a, b in zip(words, words[1:])) or bool(_LOGIN_RE.search(line))
+
+
 def chk_assignee(sections):
-    s = find_section(sections, 'assignee')
-    if not s or not s.strip():
-        return 'MISSING'
-    # Before the git blame test: "TBD (git blame was not run)" names no one. A TBD
+    s = _NEXT_FIELD_RE.split(find_section(sections, 'assignee') or '')[0]
+    s = re.sub(r'\([^()\n]*\)(?=[ \t*_]*:)', '', s)  # a remark in a label: "Primary (git blame): TBD"
+    full, s = s, _EMPTY_SIDE_FIELD_RE.sub('', s)
+    # The person stands on the first line or after a label like `Name:`; "unknown" elsewhere is about
+    # something else. Before the git blame test: "TBD (git blame was not run)" names no one. A TBD
     # with a reason may be right, which is for the command to judge.
-    placeholder = PLACEHOLDER_RE.search(s)
-    # Only punctuation and labels ("Primary:") stand before it.
-    if placeholder and re.fullmatch(r'(?:\W|\w+(?: \w+)?\**:)*', s[:placeholder.start()]):
-        # In a brief the next field (`**Problem**: ...`) follows and is not the reason.
-        reason = re.split(r'\n\s*\*\*', s[placeholder.start():])[0]
-        return 'NEEDS_REVIEW' if word_count(reason) >= 10 else 'MISSING'
+    lines = [line for line in s.split('\n') if re.search(r'\w|\?', line)]
+    lines = lines[:1] + [line for line in lines[1:] if _PERSON_LABEL_RE.match(line)]
+    if any(map(_NOBODY_RE.search, lines)) and not any(map(_names_someone, lines)):
+        return 'NEEDS_REVIEW' if word_count(s[_NOBODY_RE.search(s).start():]) >= 10 else 'MISSING'
     if re.search(r'git\s*blame|git\s*log', s, re.IGNORECASE):
         return 'OK'
-    if word_count(s) >= 3:
+    if lines and word_count(full) >= 3:
         return 'OK'
     return 'MISSING'
 

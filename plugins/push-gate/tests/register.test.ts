@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { needsConfirm, repoDir, warnings } from '../hooks/register'
+import { branchLine, needsConfirm, repoDir, warnings } from '../hooks/register'
 
 test('needsConfirm errs toward asking', async () => {
   for (const command of [
@@ -49,6 +49,33 @@ test('needsConfirm errs toward asking', async () => {
     'git subtree --prefix="a b" push origin b',
     'git -c "alias.p=push" p',
     'git push\\',
+    // An escaped quote does not end the value.
+    'git -c user.name="O\\"Neil" push',
+    'git -c core.sshCommand="ssh -i \\"$KEY\\"" push',
+    "git -c user.name=$'O\\'Neil' push",
+    'git -c user.name="A; B" -c alias.p=push p',
+    'git --config-env alias.p=P p',
+    // Options whose value is a word of its own.
+    'git --config-env a.b=HOME push',
+    'git --attr-source HEAD push',
+    'git -C -my.repo push',
+    'git subtree -m "a b" push --prefix x origin b',
+    'gh repo create x -d "a & b" --source=. --push',
+    // Quotes escaped once more, inside bash -c "...".
+    'bash -c "git -c user.name=\\"A B\\" push"',
+    'bash -c "git -C \\"/a b\\" push origin x"',
+    'bash -c "git -C \\$(pwd) push origin main"',
+    'ssh host "git -c user.name=\\$(whoami) push"',
+    'bash -c "git -C \\`git rev-parse --show-toplevel\\` push"',
+    'bash -c "git -c x=\\$(pwd) -c alias.p=push p"',
+    // A line end inside quotes does not end the command.
+    'glab mr create --description "one\ntwo" --push',
+    'gh repo create x -d "one\ntwo" --source=. --push',
+    'claude -p "one\ntwo" --dangerously-skip-permissions',
+    "codex exec 'one\ntwo' --yolo",
+    // Quotes, apostrophes and line ends of the text do not matter.
+    'glab mr create --description "$(cat <<\'EOF\'\nsay "hello\nworld", it\'s\nEOF\n)" --push',
+    '# 5" disk\nclaude -p "one\ntwo" --yolo',
   ]) {
     expect({ command, asks: needsConfirm(command) }).toEqual({ command, asks: true })
   }
@@ -73,6 +100,14 @@ test('needsConfirm errs toward asking', async () => {
     'gh repo view x',
     'git -C $(git rev-parse --show-toplevel) status',
     'git -C $(git rev-parse --show-toplevel) log -- core/push/x',
+    // -P is --no-pager here, it takes no value.
+    'git -P log push',
+    'git -P grep push',
+    'git -C /a; push',
+    'git --config-env a.b=HOME log push',
+    'git -c user.name="O\\"Neil" log --grep push',
+    'bash -c "git -C \\"/a b\\" log --grep push"',
+    'claude -p "hi"\ngit init --bare x',
     SCREENSHOT,
   ]) {
     expect({ command, asks: needsConfirm(command) }).toEqual({ command, asks: false })
@@ -87,7 +122,7 @@ const SCREENSHOT =
   "grep -rn 'PushServiceImpl(' $R/core/push --include=*.kt | grep -v 'class '"
 
 test('a long command does not hang the check', async () => {
-  for (const option of [' --git-dir=x', ' --no-pager', ' -c a=b', ' -c -c', ' -P x', ' -C "$(a "$b")"', ' -C $(a)$(b)', ' -c "']) {
+  for (const option of [' --git-dir=x', ' --no-pager', ' -c a=b', ' -c -c', ' -P x', ' -C "$(a "$b")"', ' -C $(a)$(b)', ' -c "', ' -c "\\"', ' --config-env a=b', ' subtree -P a']) {
     const start = Date.now()
     expect(needsConfirm('git' + option.repeat(100) + ' log')).toBe(false)
     expect(Date.now() - start).toBeLessThan(1000)
@@ -97,6 +132,7 @@ test('a long command does not hang the check', async () => {
 const FORCE = 'FORCE'
 const DELETE = 'удаление веток'
 const PROTECTED = 'защищённая ветка'
+const MOVED = 'перед push есть cd, репо и ветка могут быть другими'
 
 test('warnings mark force, deletion and protected branches', async () => {
   for (const [command, branch, marks] of [
@@ -131,7 +167,34 @@ test('warnings mark force, deletion and protected branches', async () => {
     ['git push origin "main"', 'feature/x', [PROTECTED]],
     ['git push origin main>/dev/null', 'feature/x', [PROTECTED]],
     ['git push origin release/1.2', 'feature/x', [PROTECTED]],
+    ['git push origin HEAD:heads/main', 'feature/x', [PROTECTED]],
+    ['git push origin feature/heads/main', 'feature/x', []],
+    // A separator inside quotes or $(...) does not end the push.
+    ['git push origin "$(git branch --show-current | cat)" --force', 'feature/x', [FORCE]],
+    ['git push origin $(git branch --show-current | cat) --force', 'feature/x', [FORCE]],
+    ["git push -o 'a; b' --force origin x", 'feature/x', [FORCE]],
+    ['bash -c "git push origin a"; rm -rf "b"', 'feature/x', []],
+    ['git push origin "a"; rm -rf "b"', 'feature/x', []],
+    ['bash -c "git push origin a "; rm -rf "b"', 'feature/x', []],
+    ['bash -c "git push origin HEAD:" && rm -rf "b"', 'feature/x', []],
+    ['bash -c "git -C \\"/a b\\" push --force"', 'feature/x', [FORCE]],
+    ['bash -c "git push origin a ">log; rm -rf "b"', 'feature/x', []],
+    ['bash -c "git -C \\"/a b\\" push --force"; git push origin y', 'feature/x', [FORCE]],
     ['git push', 'release/1.2', [PROTECTED]],
+    // The dialog shows the session's repository, a cd may lead to another one.
+    ['cd /other && git push', 'main', [PROTECTED, MOVED]],
+    ['bash -lc "cd /other && git push"', 'feature/x', [MOVED]],
+    ['cd /other && gh pr create --fill', 'feature/x', [MOVED]],
+    ['GIT_DIR=/other/.git git push', 'feature/x', [MOVED]],
+    ['cd /other && git -C sub push', 'feature/x', [MOVED]],
+    ['cd /other && git -C /a push', 'feature/x', []],
+    ['git push && cd /a', 'feature/x', []],
+    ['git commit -m "ci cd fix" && git push', 'feature/x', []],
+    ['bash -c "git -C \\$(pwd) push origin main"', 'feature/x', [PROTECTED]],
+    // A quote left open in a message or a comment ends with its line.
+    ["git commit -F - <<'EOF'\nquote the args of git push like \"this\nEOF\ngit push origin a && git log main --format=\"%h\"", 'feature/x', []],
+    ['git push origin a # "wip\ngit checkout main "x"', 'feature/x', []],
+    ['git commit -m "abcd e" && git push', 'feature/x', []],
     // -f is --fill here; only the current branch is pushed.
     ['gh pr create -f', 'feature/x', []],
     ['gh pr create --base main --fill', 'feature/x', []],
@@ -142,6 +205,12 @@ test('warnings mark force, deletion and protected branches', async () => {
   ] as [string, string | undefined, string[]][]) {
     expect({ command, marks: warnings(command, branch) }).toEqual({ command, marks })
   }
+})
+
+test('branchLine claims nothing it could not read', async () => {
+  expect(branchLine('main', 'origin/main', '2')).toBe('Ветка: main → origin/main (коммитов впереди: 2)')
+  expect(branchLine('new', undefined, undefined)).toBe('Ветка: new → нет upstream')
+  expect(branchLine(undefined, undefined, undefined)).toBe('Ветка: не удалось определить, проверь сам')
 })
 
 test('repoDir reads git -C in every quoting', async () => {
@@ -155,6 +224,13 @@ test('repoDir reads git -C in every quoting', async () => {
   expect(repoDir('git -C $UNSET push')).toBe('$UNSET')
   expect(repoDir('git -C /a\\ b push')).toBe('/a b')
   expect(repoDir('R=/a; git -C "$R"/sub push')).toBe('/a/sub')
+  expect(repoDir('git -C "/a \\"b\\"" push')).toBe('/a "b"')
+  expect(repoDir('git -C -my.repo push')).toBe('-my.repo')
+  expect(repoDir('bash -c "git -C \\"/a b\\" push"')).toBe('/a b')
+  expect(repoDir('git --git-dir=/a/.git --work-tree=/a push')).toBe('/a/.git')
+  // A cd is not followed: its text may be a commit message.
+  expect(repoDir('cd /a && git push')).toBeUndefined()
+  expect(repoDir('git commit -m "fix: build; cd is no longer needed" && git push')).toBeUndefined()
   // Shown as written, never run: the branch line then says "?".
   expect(repoDir('git -C $(git rev-parse --show-toplevel) push')).toBe('$(git rev-parse --show-toplevel)')
 })

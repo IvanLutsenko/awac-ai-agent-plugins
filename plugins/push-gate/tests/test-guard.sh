@@ -61,6 +61,22 @@ git -C "$R"/sub push
 git subtree --prefix="a b" push origin b
 git -c "alias.p=push" p
 git push\
+git -c user.name="O\"Neil" push
+git -c core.sshCommand="ssh -i \"$KEY\"" push
+git -c user.name=$'O\'Neil' push
+git -c user.name="A; B" -c alias.p=push p
+git --config-env alias.p=P p
+git --config-env a.b=HOME push
+git --attr-source HEAD push
+git -C -my.repo push
+git subtree -m "a b" push --prefix x origin b
+gh repo create x -d "a & b" --source=. --push
+bash -c "git -c user.name=\"A B\" push"
+bash -c "git -C \"/a b\" push origin x"
+bash -c "git -C \$(pwd) push origin main"
+ssh host "git -c user.name=\$(whoami) push"
+bash -c "git -C \`git rev-parse --show-toplevel\` push"
+bash -c "git -c x=\$(pwd) -c alias.p=push p"
 bash -c "git push"
 ( git push )
 /usr/bin/git push
@@ -69,6 +85,8 @@ git -c alias.p=push p
 EOF
 check deny $'git status\ngit push'
 check deny $'git -C /a \\\n  push'
+check deny "git push$(printf '\necho filler%.0s' {1..8000})" # an early match in a long command
+check pass "git log$(printf '\necho filler%.0s' {1..8000})"
 
 while IFS= read -r c; do check pass "$c"; done <<'EOF'
 git status
@@ -85,6 +103,13 @@ git subtree pull --prefix x origin b -m "fix push"
 git subtree split --prefix x -b push
 git -c user.name="A B" log --grep push
 gh repo create x --private
+git -P log push
+git -P grep push
+git -C /a; push
+git --config-env a.b=HOME log push
+git -c user.name="O\"Neil" log --grep push
+bash -c "git -C \"/a b\" log --grep push"
+bash -c "git -C \$(pwd) log --grep push"
 gh repo view x
 git -C $(git rev-parse --show-toplevel) status
 git -C $(git rev-parse --show-toplevel) log -- core/push/x
