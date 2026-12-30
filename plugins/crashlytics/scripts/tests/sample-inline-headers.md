@@ -1,76 +1,76 @@
-### Crash: IllegalStateException when the payment form finishes from a Compose host
+### Crash: IllegalArgumentException when a photo is shared from the gallery
 
 **Basic info**:
-- Exception: `IllegalStateException: No parent implements HostContract`
+- Exception: `IllegalArgumentException: Failed to find configured root`
 - Affected users: unknown (REST fallback, no counters)
-- App version: 2.4.0 (310)
+- App version: 3.0.0 (300)
 - Android API: 34
-- Component: UI / legacy Fragment navigation
+- Component: UI / photo sharing
 
 **Stack trace analysis**:
-- `FragmentExt.kt:77` — `parentFragment?.findHost(type) ?: throw IllegalStateException(...)`: the parent chain ends with `null`.
-- `ActionFragment.kt:172` — `findHost<HostContract>().replaceOnTop(fragment)`.
-- `FormFragment.kt:182` — `finish(fragment)` calls `showDestination`.
-- `PaymentViewModel.kt:391` — `onSuccess` after `repository.postDocument(document)`.
+- `ShareUriFactory.kt:21` — `FileProvider.getUriForFile(context, authority, file)`: the file is outside every configured path.
+- `GalleryScreen.kt:58` — `shareUriFactory.create(photo.file)`.
+- `GalleryViewModel.kt:44` — `onShareClicked(photo)` emits the share event.
 
 **Checked files**:
-- `core/actions/src/main/java/com/example/actions/ActionFragment.kt`: lines 160-173 (Jane Doe, `6aba3bd07a`)
-- `app/src/main/java/com/example/payments/PaymentComposeLauncher.kt`: lines 24-34 (John Smith, `ac8bf1f3f5`)
+- `feature/gallery/src/main/java/com/example/gallery/ShareUriFactory.kt`: lines 15-25 (Jane Doe, `c3c3c3c3c3`)
+- `feature/gallery/src/main/res/xml/file_paths.xml`: lines 1-6 (John Smith, `d4d4d4d4d4`)
 
 **Executed commands**:
-- `git blame -L 160,173 origin/main -- core/actions/src/main/java/com/example/actions/ActionFragment.kt`
-- `git log origin/main --oneline -8 -- core/actions/src/main/java/com/example/actions/ActionFragment.kt`
+- `git blame -L 15,25 origin/main -- feature/gallery/src/main/java/com/example/gallery/ShareUriFactory.kt`
+- `git log origin/main --oneline -8 -- feature/gallery/src/main/res/xml/file_paths.xml`
 
 **Root cause**:
-`PaymentComposeLauncher` puts `PaymentFragment` directly into a Compose `NavHost` through `AndroidFragment`, so the fragment has no parent fragment. After a successful submit the form calls `showDestination`, which requires an ancestor implementing `HostContract` and throws when the parent chain ends.
+`ShareUriFactory` asks `FileProvider` for a URI of a photo stored in the external cache directory. `file_paths.xml` declares only the internal cache, so the provider finds no matching root and throws before the share sheet opens.
 
 **Proposed fix**:
 
 **Before:**
-```kotlin
-findHost<HostContract>().replaceOnTop(fragment)
+```xml
+<cache-path name="photos" path="photos/" />
 ```
 
 **After:**
-```kotlin
-findHostOrNull<HostContract>()?.replaceOnTop(fragment) ?: onHostMissing()
+```xml
+<cache-path name="photos" path="photos/" />
+<external-cache-path name="external_photos" path="photos/" />
 ```
 
 **Assignee**: Jane Doe
-- Source: `git blame origin/main -- core/actions/.../ActionFragment.kt -L 160,173` — line 172 → Jane Doe, `6aba3bd07a`.
-- Alternative: John Smith — blame `PaymentComposeLauncher.kt:26`.
+- Source: `git blame -L 15,25 origin/main -- feature/gallery/.../ShareUriFactory.kt` — line 21 → Jane Doe, `c3c3c3c3c3`.
+- Alternative: John Smith — blame `file_paths.xml:3`.
 
 **Context & Prevention**:
-- **Trigger**: the user opens a payment from the Compose services screen, fills the form and submits it.
-- **Why now**: a refactor replaced the direct fragment replace with a host lookup and did not account for the Compose-hosted entry point.
-- **Prevention**: use a null-safe host lookup in fragments that can be hosted through `AndroidFragment`.
+- **Trigger**: the user opens a photo in the gallery and taps Share.
+- **Why now**: large photos moved to the external cache in 3.0.0 and the provider paths were not updated.
+- **Prevention**: add an instrumented test that shares a file from every storage directory the gallery uses.
 
 ## JIRA Brief
 
-**Crash**: IllegalStateException after a successful payment submit from the Compose host
-**Component**: payments / ui-navigation
-**Assignee**: Jane Doe (git blame: core/actions/src/main/java/com/example/actions/ActionFragment.kt:172)
+**Crash**: IllegalArgumentException when sharing a photo from the gallery
+**Component**: gallery / sharing
+**Assignee**: Jane Doe (git blame: feature/gallery/src/main/java/com/example/gallery/ShareUriFactory.kt:21)
 
-**Problem**: The app crashes after the document is already created on the server.
+**Problem**: The app crashes instead of opening the share sheet.
 
 **Stack trace**:
 ```
-IllegalStateException: No parent implements HostContract
-  at FragmentExtKt.findHost (FragmentExt.kt:77)
-  at ActionFragment.showDestination (ActionFragment.kt:172)
-  at FormFragment.finish (FormFragment.kt:182)
+IllegalArgumentException: Failed to find configured root
+  at ShareUriFactory.create (ShareUriFactory.kt:21)
+  at GalleryScreen.share (GalleryScreen.kt:58)
+  at GalleryViewModel.onShareClicked (GalleryViewModel.kt:44)
 ```
 
-**Cause**: `PaymentComposeLauncher.kt:26` hosts the fragment without a host fragment.
+**Cause**: `file_paths.xml:3` does not declare the external cache directory.
 
 **Fix**:
-```kotlin
-findHostOrNull<HostContract>()?.replaceOnTop(fragment) ?: onHostMissing()
+```xml
+<external-cache-path name="external_photos" path="photos/" />
 ```
 
 **Reproduction**:
-1. Open the services screen and tap Pay.
-2. Fill the form and submit.
-3. Success message, then the crash.
+1. Open the gallery and pick a photo larger than 5 MB.
+2. Tap Share.
+3. The app crashes.
 
 **Firebase**: https://console.firebase.google.com/project/example-project/crashlytics/app/android:com.example.app/issues/0123456789abcdef0123456789abcdef

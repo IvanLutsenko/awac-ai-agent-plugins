@@ -62,7 +62,7 @@ def test_project_cannot_set_connection():
     assert len(notes) == 2
 
 def test_branch_first():
-    assert m.extract_keys(m.DEFAULTS["key_pattern"], [("branch", "feature/CPT-1"), ("title", "DBANK-2")], ["branch","title","commits"]) == (["CPT-1"], "branch")
+    assert m.extract_keys(m.DEFAULTS["key_pattern"], [("branch", "feature/PROJ-1"), ("title", "TEAM-2")], ["branch","title","commits"]) == (["PROJ-1"], "branch")
 
 def test_fallback_to_commits():
     src = [("branch", "mr/12"), ("title", "Fix crash"), ("commits", "feat: [OO-5] a\nfix: [OO-5] b")]
@@ -155,7 +155,7 @@ Add a `__main__` runner that calls every `test_*` and prints `ok`.
 
 ### Task 7: Live acceptance (DC instance, user's token)
 
-- [ ] Spec "Acceptance cases": DBANK-2733 → `ticket text empty`, no `missing`; CFT-2400 → real check; branch `mr/N` key from title; `JIRA_PAT` unset and no command → one note; project file with `jira_host` → ignored note. Run `fetch-ticket.py` directly for each and one full `/review` on a real branch. Cloud ADF stays unverified — say so in README.
+- [ ] Spec "Acceptance cases": PROJ-301 → `ticket text empty`, no `missing`; PROJ-302 → real check; branch `mr/N` key from title; `JIRA_PAT` unset and no command → one note; project file with `jira_host` → ignored note. Run `fetch-ticket.py` directly for each and one full `/review` on a real branch. Cloud ADF stays unverified — say so in README.
 
 ### Task 8: Release
 
@@ -163,4 +163,3 @@ Add a `__main__` runner that calls every `test_*` and prints `ok`.
 - [ ] **Step 2:** `python3 plugins/plugin-cross-port/scripts/cross_port.py marketplace sync && python3 plugins/plugin-cross-port/scripts/cross_port.py marketplace check` — Expected: check passes, `skills/generated-from-agents/ticket-alignment/` created.
 - [ ] **Step 3:** `/minority-report` on the branch (user's pre-commit rule; token handling → consider `/gauntlet`).
 - [ ] **Step 4:** one commit `combined-review 1.22.0: opt-in ticket alignment agent checks the diff against the Jira ticket and its parents`. Push only on request.
-- [ ] **Step 5:** mirror: `~/.claude/scripts/mirror-plugin.sh combined-review` (commits under CPT-5154, no push).

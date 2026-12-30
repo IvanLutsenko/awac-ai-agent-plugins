@@ -38,7 +38,7 @@ This decouples deterministic validation (validate-report.py looks for English he
 
 ```bash
 git fetch origin --quiet                                       # before any blame/log/show
-git blame BRANCH_REF -- path/file.kt -L X,Y
+git blame -L X,Y BRANCH_REF -- path/file.kt
 git log BRANCH_REF --oneline -10 -- path/file.kt
 git show <commit>:path/file.kt
 git ls-tree BRANCH_REF -- path/file.kt
@@ -146,10 +146,10 @@ If a fix-commit already lives in `BRANCH_REF` — record the commit hash, author
 FOR EACH FOUND FILE:
 
 Bash:
-  git blame BRANCH_REF -- <path/to/File.kt> -L <start_line>,<end_line>
+  git blame -L <start_line>,<end_line> BRANCH_REF -- <path/to/File.kt>
 
 Example:
-  git blame origin/master -- src/main/java/com/example/payment/PaymentProcessor.kt -L 40,50
+  git blame -L 40,50 origin/master -- src/main/java/com/example/payment/PaymentProcessor.kt
 
 If author = "noreply@github" or technical change:
   Bash:
@@ -231,7 +231,7 @@ Provide:
 
 **Executed commands**:
 - `git fetch origin --quiet`
-- `git blame BRANCH_REF -- path/to/File.kt -L X,Y`
+- `git blame -L X,Y BRANCH_REF -- path/to/File.kt`
 - `git log BRANCH_REF --oneline -10 -- path/to/File.kt`
 
 **Root cause**:
@@ -302,7 +302,7 @@ After:
 
 ## SAVE THE REPORT (MANDATORY, LAST STEP)
 
-When `report_path` is given in the context, write the **complete** report — Detailed Analysis and JIRA Brief, exactly as you return it — to that path with the Write tool. Then return the same report.
+When `report_path` is given in the context, write the **complete** report — every part `output_format` asks for (Detailed Analysis and JIRA Brief by default), exactly as you return it — to that path with the Write tool. Then return the same report.
 
 The orchestrator validates this file with `validate-report.py` and does not retype your report: a summary or partial copy in the file fails the quality gate. Write the file once, after the report is final.
 
@@ -317,7 +317,7 @@ The orchestrator validates this file with `validate-report.py` and does not rety
 - [ ] Step 3: Code read (problematic method + context)
 - [ ] Step 4: git blame executed on configured branch with real commands
 - [ ] Step 5: Assignee determined OR TBD with justification
-- [ ] git blame commands documented: `git blame BRANCH_REF -- [file] -L X,Y`
+- [ ] git blame commands documented: `git blame -L X,Y BRANCH_REF -- [file]`
 - [ ] 2-3 assignee candidates OR one clear choice
 - [ ] **Fix proposed with before/after code** (MANDATORY!)
 - [ ] **Reproduction scenario 1-3 steps** (MANDATORY!)

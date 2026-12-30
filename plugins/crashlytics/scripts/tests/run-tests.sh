@@ -67,6 +67,10 @@ else
     RESULTS+=("FAIL")
 fi
 
+# One change each to the English sample, the --format modes, and the permission lists.
+echo "Cases:"
+if python3 -B "$HERE/validator_cases.py"; then RESULTS+=("OK"); else RESULTS+=("FAIL"); fi
+
 failed=0
 for r in "${RESULTS[@]}"; do
     [[ "$r" == "FAIL" ]] && failed=$((failed+1))

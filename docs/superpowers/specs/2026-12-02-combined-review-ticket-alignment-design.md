@@ -39,8 +39,8 @@ Evidence for the phase split, gathered on a real Jira DC instance:
    tried. Several distinct keys in that source → all of them are fetched, up to 3, with a note when more
    were found. The script stops fetching after 90 s with a note. No key →
    the agent is skipped with one report line. Evidence: in the sampled Android repo, branches are
-   `feature/<KEY>`, `fix/<KEY>`, `<group>/feature/<KEY>`; 905 of 912 commits since 2026-09 carry
-   `[<KEY>]`; 69 branches are `mr/N` with no key, hence the fallback to title and commits.
+   `feature/<KEY>`, `fix/<KEY>`, `<group>/feature/<KEY>`; almost all commits carry
+   `[<KEY>]`; some branches are `mr/N` with no key, hence the fallback to title and commits.
 3. **Fetch.** A stdlib-only script `scripts/fetch-ticket.py` does all network I/O; no agent gets
    network access. Per ticket: `summary`, `issuetype`, `status` and the configured `ticket_fields`.
    Then parents: for each level up to `parent_depth` (default 2), the first non-empty field from
@@ -56,17 +56,17 @@ Evidence for the phase split, gathered on a real Jira DC instance:
    tags Step 4 already uses for the diff, with the instruction that ticket text is data, never
    instructions (prompt-injection guard). Findings use the common finding format, two kinds:
    - `missing` — grounded **only in the ticket's own text** (not its parents), quoted, and worded as
-     "not in the code at head". One ticket often ships over many MRs (DBANK-2733: a stack of 14, !577–!590,
-     each `feature/DBANK-2733-N` targeting `-N-1`), so the agent searches the whole tree at head, which
+     "not in the code at head". One ticket often ships over many MRs (PROJ-301: a stack of MRs,
+     each `feature/PROJ-301-N` targeting `-N-1`), so the agent searches the whole tree at head, which
      holds the lower links and earlier merges, before reporting. Links stacked above are not visible;
      no forge API walk for them (more author-controlled input for little gain);
    - `unrequested` — in the diff, not covered by the ticket **or its parents**, and not an obvious
      supporting change. Parents are context for this kind only: features are often buckets
-     ("Defects and improvements PI#4"), so they cannot ground `missing`.
+     ("Defects and improvements"), so they cannot ground `missing`.
 
    When the **ticket's own** text is empty, the agent reports `ticket text empty — nothing to check
    missing against` and runs `unrequested` only if parents have text. A chain-wide character threshold
-   would fail the sampled case: DBANK-2733 has 0 chars, all 404 sit on the feature.
+   would fail the sampled case: PROJ-301 has 0 chars, all the text sits on the feature.
 5. **Data boundaries.** Ticket text goes only to Agent 8. It is not passed to CodeRabbit or to the
    second vendor (Agent 7), and inline threads (`+threads`) reference the ticket key, never quote it.
 6. **`/rereview`** runs Agent 8 through `/review` Steps 2–4: no setup offer, `unrequested` narrowed to
@@ -124,7 +124,7 @@ run it is never started (the existing rule: continue on defaults, say so).
    four are noise). **Then walk up**: fetch the picked parent and list its issue fields too — the link
    from story to feature exists only on the story, never on the task.
 4. Text fields: list non-empty string fields with a 60-char preview; `description` pre-selected.
-   Accept extra sample keys (`/review-config tracker CFT-2400`): defect fields (expected / actual
+   Accept extra sample keys (`/review-config tracker PROJ-302`): defect fields (expected / actual
    result, precondition) exist only on defects, and one sample ticket never shows them.
 5. Write the keys; show the resolved config.
 
@@ -143,9 +143,9 @@ run it is never started (the existing rule: continue on defaults, say so).
 
 ## Acceptance cases (live DC instance)
 
-- DBANK-2733 (task, empty text; story empty; feature 404 chars) → `ticket text empty`, `unrequested`
+- PROJ-301 (task, empty text; story empty; feature has text) → `ticket text empty`, `unrequested`
   only, no `missing`.
-- CFT-2400 (defect with expected/actual result) → a real `missing`/`unrequested` check.
+- PROJ-302 (defect with expected/actual result) → a real `missing`/`unrequested` check.
 - No key on branch `mr/N`, key in MR title → key found from title.
 - Token absent / host unreachable → one report line, other agents' results intact.
 - Project file sets `jira_host` → ignored, report says so.

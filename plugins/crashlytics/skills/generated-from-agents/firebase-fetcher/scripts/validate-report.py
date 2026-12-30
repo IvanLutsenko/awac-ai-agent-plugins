@@ -15,10 +15,16 @@ logic change required.
 Usage:
     python3 validate-report.py < report.txt
     python3 validate-report.py --console-url "https://..." < report.txt
+    python3 validate-report.py --format jira_only < report.txt
+
+--format is the plugin's output_format: only the parts it asks for are checked
+(both: 14 checks, detailed_only: 13, jira_only: 2 - the brief and its Assignee).
 
 Output (stdout): YAML block with pass/score/missing/needs_review
-Exit code: 0 always (validation result in stdout, script errors in stderr)
+Exit code: 0 when the report was checked (validation result in stdout), other
+than 0 on bad arguments or empty input (error in stderr)
 """
+import argparse
 import re
 import sys
 
@@ -29,7 +35,7 @@ PLACEHOLDER_RE = re.compile(
 
 VALID_COMPONENTS = {'ui', 'network', 'database', 'services', 'background', 'business'}
 
-CRITICAL_FIELDS = {'Assignee', 'Fix before', 'Fix after', 'Executed commands', 'JIRA Brief'}
+CRITICAL_FIELDS = {'Root cause', 'Assignee', 'Fix before', 'Fix after', 'Executed commands', 'JIRA Brief'}
 
 # ---------------------------------------------------------------------------
 # Multi-language section aliases (en + ru + es + de + fr + pt + it)
@@ -105,13 +111,7 @@ SECTION_ALIASES = {
         'assegnatario',
     ],
     'context_prev': [
-        'context', 'prevention', 'context & prevention',
-        'контекст', 'контекст и предотвращение', 'предотвращение',
-        'contexto', 'prevención',
-        'kontext', 'prävention',
-        'contexte', 'prévention',
-        'prevenção',
-        'contesto', 'prevenzione',
+        'context', 'контекст', 'contexto', 'kontext', 'contexte', 'contesto',
     ],
     'trigger': [
         'trigger',
@@ -217,12 +217,20 @@ def split_sections(text):
     return sections
 
 
+# `### Crash: NPE in BasicAuthInterceptor` is a title: a class name in it is not a section.
+_TITLE_RE = re.compile(r'(?:{})\s*:\s*\S'.format('|'.join(JIRA_FIELD_ALIASES['Crash'])))
+
+
 def find_section(sections, key):
-    """Return content of first section whose header matches any alias for `key`."""
+    """Return content of the section for `key`: a header that starts with an alias as
+    whole words (plural allowed) wins over one that only contains it."""
     aliases = SECTION_ALIASES[key]
-    for header, content in sections.items():
-        if any(alias in header for alias in aliases):
-            return content
+    starts = re.compile(r'(?:{})s?(?!\w)'.format('|'.join(map(re.escape, aliases))))
+    headers = [h for h in sections if not _TITLE_RE.match(h)]
+    for matches in (starts.match, lambda h: any(a in h for a in aliases)):
+        for header in headers:
+            if matches(header):
+                return sections[header]
     return None
 
 
@@ -259,12 +267,13 @@ def extract_subfield_any(text, aliases):
 
 def get_semantic_field(sections, alias_key):
     """Get text for Trigger/Why now/Prevention — from dedicated section or parent context section."""
+    context = find_section(sections, 'context_prev')
     s = find_section(sections, alias_key)
-    if s and s.strip():
+    # "Context & Prevention" also contains "prevention": the parent section is not the point itself.
+    if s and s.strip() and s != context:
         return s.strip()
-    s = find_section(sections, 'context_prev')
-    if s:
-        return extract_subfield_any(s, SECTION_ALIASES[alias_key])
+    if context:
+        return extract_subfield_any(context, SECTION_ALIASES[alias_key])
     return None
 
 
@@ -359,57 +368,66 @@ def chk_root_cause(sections):
     return 'NEEDS_REVIEW'
 
 
-def _has_token_with_codeblock(section_body, tokens):
-    lower = section_body.lower()
-    pos = -1
-    for tok in tokens:
-        idx = lower.find(tok)
-        if idx != -1 and (pos == -1 or idx < pos):
-            pos = idx
-    if pos == -1:
-        return False
-    return '```' in section_body[pos:]
+# A fence opens a line: ``` inside a string of the code is not one.
+_FENCE_RE = re.compile(r'(?m)^[ \t]*```')
+_BLOCK_RE = re.compile(r'(?ms)^[ \t]*```[^\n]*\n(.*?)^[ \t]*```')
 
 
-def _has_subsection_with_codeblock(sections, tokens):
-    """Bold-only split may peel `**Before:**`/`**After:**` into their own sections.
-    Check if any section header equals (or starts with) one of the tokens AND its
-    body contains a code fence."""
-    for header, body in sections.items():
-        head = header.strip(': ').strip()
-        if head in tokens and '```' in body:
+def _label_re(tokens):
+    """A label line: `Before:`, `**Before:**`, `1. Before:`, `Current code (before):`,
+    `// Before: x`, `<!-- Before: x -->`. Group `tail`: what follows the word."""
+    return re.compile(r'(?im)^(?:[^\w\n`]|\d+[.)])*(?:{0})\b(?P<tail>.*)$|^[^\n`]*\b(?:{0})\)?\**:\**[ \t]*$'
+                      .format('|'.join(tokens)))
+
+
+def _has_code_under(body, tokens, other_tokens):
+    """Is there a non-empty code block under the label, or, when the label is a comment
+    inside a block, code from it to the next label or the end of that block?"""
+    for label in _label_re(tokens).finditer(body):
+        rest = body[label.end():]
+        if len(_FENCE_RE.findall(body[:label.start()])) % 2 == 0:  # the label stands outside a block
+            block = _BLOCK_RE.search(rest)
+            other = _label_re(other_tokens).search(rest)
+            code = block.group(1) if block and not (other and other.start() < block.start()) else ''
+        else:
+            following = _FENCE_RE.split(rest)[0]
+            other = _label_re(tokens + other_tokens).search(following)
+            code = re.sub(r'^\W+$', '', label['tail'] or '') + following[:other.start() if other else None]
+        if code.strip():
             return True
     return False
 
 
-def chk_fix_before(sections):
-    if _has_subsection_with_codeblock(sections, BEFORE_TOKENS):
-        return 'OK'
+def _chk_fix(sections, tokens, other_tokens):
+    # Bold-only split may peel `**Before:**`/`**After:**` into their own sections.
+    for header, body in sections.items():
+        if header.strip(': ') in tokens and any(code.strip() for code in _BLOCK_RE.findall(body)):
+            return 'OK'
     s = find_section(sections, 'proposed_fix')
-    if not s:
-        return 'MISSING'
-    return 'OK' if _has_token_with_codeblock(s, BEFORE_TOKENS) else 'MISSING'
+    return 'OK' if s and _has_code_under(s, tokens, other_tokens) else 'MISSING'
+
+
+def chk_fix_before(sections):
+    return _chk_fix(sections, BEFORE_TOKENS, AFTER_TOKENS)
 
 
 def chk_fix_after(sections):
-    if _has_subsection_with_codeblock(sections, AFTER_TOKENS):
-        return 'OK'
-    s = find_section(sections, 'proposed_fix')
-    if not s:
-        return 'MISSING'
-    return 'OK' if _has_token_with_codeblock(s, AFTER_TOKENS) else 'MISSING'
+    return _chk_fix(sections, AFTER_TOKENS, BEFORE_TOKENS)
 
 
 def chk_assignee(sections):
     s = find_section(sections, 'assignee')
     if not s or not s.strip():
         return 'MISSING'
-    if is_placeholder_only(s):
-        return 'MISSING'
+    # Before the git blame test: "TBD (git blame was not run)" names no one. A TBD
+    # with a reason may be right, which is for the command to judge.
+    placeholder = PLACEHOLDER_RE.search(s)
+    # Only punctuation and labels ("Primary:") stand before it.
+    if placeholder and re.fullmatch(r'(?:\W|\w+(?: \w+)?\**:)*', s[:placeholder.start()]):
+        # In a brief the next field (`**Problem**: ...`) follows and is not the reason.
+        reason = re.split(r'\n\s*\*\*', s[placeholder.start():])[0]
+        return 'NEEDS_REVIEW' if word_count(reason) >= 10 else 'MISSING'
     if re.search(r'git\s*blame|git\s*log', s, re.IGNORECASE):
-        return 'OK'
-    # TBD with justification (long text explaining why) is acceptable
-    if PLACEHOLDER_RE.search(s) and word_count(s) >= 10:
         return 'OK'
     if word_count(s) >= 3:
         return 'OK'
@@ -492,14 +510,20 @@ CHECKS = [
 ]
 
 
-def validate(text, console_url=None):
+FORMATS = ('both', 'detailed_only', 'jira_only')
+
+
+def validate(text, console_url=None, report_format='both'):
     sections = split_sections(text)
+    # A brief alone has no detailed sections, but `**Assignee**: ...` in it reads as one.
+    checks = [c for c in CHECKS if c[0] == 'Assignee'] if report_format == 'jira_only' else CHECKS
+    total = len(checks)
 
     ok = 0
     missing = []
     needs_review = []
 
-    for name, fn, fix_hint in CHECKS:
+    for name, fn, fix_hint in checks:
         result = fn(sections)
         if result == 'OK':
             ok += 1
@@ -509,20 +533,21 @@ def validate(text, console_url=None):
             needs_review.append({'field': name, 'format': 'detailed', 'fix': fix_hint})
             ok += 1  # counts toward score, but flagged for LLM review
 
-    # JIRA Brief — 1 check (14th field)
-    jira_status, jira_missing = chk_jira_brief(text, console_url)
-    if jira_status == 'OK':
-        ok += 1
-    elif jira_status == 'MISSING':
-        missing.append({'field': 'JIRA Brief', 'format': 'jira_brief',
-                        'fix': 'Add complete JIRA Brief section'})
-    else:  # PARTIAL
-        missing.append({'field': 'JIRA Brief', 'format': 'jira_brief',
-                        'fix': 'Missing fields: {}'.format(', '.join(jira_missing))})
+    if report_format != 'detailed_only':  # JIRA Brief — 1 check (14th field)
+        total += 1
+        jira_status, jira_missing = chk_jira_brief(text, console_url)
+        if jira_status == 'OK':
+            ok += 1
+        elif jira_status == 'MISSING':
+            missing.append({'field': 'JIRA Brief', 'format': 'jira_brief',
+                            'fix': 'Add complete JIRA Brief section'})
+        else:  # PARTIAL
+            missing.append({'field': 'JIRA Brief', 'format': 'jira_brief',
+                            'fix': 'Missing fields: {}'.format(', '.join(jira_missing))})
 
     # Determine pass / fail / null
     has_critical = any(m['field'] in CRITICAL_FIELDS for m in missing)
-    if has_critical or ok < 12:
+    if has_critical or len(missing) > 2:
         pass_val = False
     elif needs_review:
         pass_val = None  # LLM command decides
@@ -531,7 +556,7 @@ def validate(text, console_url=None):
 
     return {
         'pass': pass_val,
-        'score': '{}/14'.format(ok),
+        'score': '{}/{}'.format(ok, total),
         'missing': missing,
         'needs_review': needs_review,
     }
@@ -564,19 +589,17 @@ def to_yaml(result):
 # ---------------------------------------------------------------------------
 
 def main():
-    console_url = None
-    args = sys.argv[1:]
-    if '--console-url' in args:
-        idx = args.index('--console-url')
-        if idx + 1 < len(args):
-            console_url = args[idx + 1]
+    parser = argparse.ArgumentParser(description='Validate a crash report from stdin.')
+    parser.add_argument('--console-url')
+    parser.add_argument('--format', choices=FORMATS, default='both', help="the plugin's output_format")
+    args = parser.parse_args()
 
     text = sys.stdin.read()
     if not text.strip():
         print('ERROR: empty input', file=sys.stderr)
         sys.exit(1)
 
-    print(to_yaml(validate(text, console_url)))
+    print(to_yaml(validate(text, args.console_url, args.format)))
 
 
 if __name__ == '__main__':

@@ -1,19 +1,25 @@
 ---
-description: Add Crashlytics plugin's read-only commands to your settings.json allowlist (no more permission prompts during /crash-report)
-allowed-tools: Read, Edit, Write, AskUserQuestion, Bash(test -f:*), Bash(mkdir:*)
+description: Add the exact calls the Crashlytics plugin makes to your settings.json allowlist (fewer permission prompts during /crash-report)
+allowed-tools: Read, Edit, Write, AskUserQuestion, Bash(test -f:*), Bash(mkdir -p .claude)
 ---
 
 # Install Crashlytics permissions
 
-Adds the Crashlytics plugin's read-only Bash and MCP tools to your settings.json
-allowlist so `/crashlytics:crash-report` runs without permission prompts.
+Adds the Bash and MCP calls the Crashlytics plugin makes to your settings.json
+allowlist so `/crashlytics:crash-report` asks for permission less often.
 
-**What gets added** — strictly read-only operations:
-- git: `status`, `log`, `blame`, `diff`, `show`, `fetch`, `branch`, `remote`, `ls-tree`, `ls-files`, `rev-parse`, `merge-base`
+**What gets added** — rules for the calls the plugin makes that would otherwise ask. They read
+the repository and Firebase. What they write: fetched refs, the prerequisites marker, and the
+Firebase project and app ids that `fetch-crash-data.py` fills into an existing
+`.claude/crashlytics.local.md`.
+- git: `git fetch origin --quiet` as it stands, and `git ls-tree`, which has no option that writes
+- no rule for `git log`, `git blame`, `git show`: Claude Code runs their read-only forms without asking,
+  while a mask such as `git log:*` would also allow `git log --output=<file>`
+- firebase CLI: `login:list`, `projects:list --json`, `apps:list --project …`
 - crashlytics scripts (validate-report.py, fetch-crash-data.py, check-prerequisites.sh)
 - MCP read tools: `crashlytics_get_*`, `crashlytics_list_*`, `crashlytics_batch_get_events`, `crashlytics_get_report`, `firebase_get_*`, `firebase_list_*`
 
-**What is NEVER added** — write/auth/destructive operations:
+**What is NEVER added** — calls that change your code or git history, Firebase data or the login:
 - `git push`, `git commit`, `git reset`, `git rebase`, `git clean`
 - `crashlytics_update_issue`, `crashlytics_create_note`, `crashlytics_delete_note`
 - `firebase_login`, `firebase_logout`, `firestore_*`, `auth_*`, `storage_*`, `messaging_*`, `realtimedatabase_*`, `remoteconfig_*`
@@ -53,28 +59,21 @@ Else:
 
 ```python
 SAFE_SET = [
-    # git read-only
-    "Bash(git status:*)",
-    "Bash(git log:*)",
-    "Bash(git blame:*)",
-    "Bash(git diff:*)",
-    "Bash(git show:*)",
-    "Bash(git fetch:*)",
+    # git: no mask on a subcommand whose options can write, run a program or delete a branch
+    "Bash(git fetch origin --quiet)",
     "Bash(git ls-tree:*)",
-    "Bash(git ls-files:*)",
-    "Bash(git rev-parse:*)",
-    "Bash(git merge-base:*)",
-    "Bash(git branch:*)",
-    "Bash(git remote:*)",
-    "Bash(git config --get:*)",
+
+    # firebase CLI: listing only
+    "Bash(firebase login:list)",
+    "Bash(firebase projects:list --json)",
+    "Bash(firebase apps:list --project *)",
 
     # crashlytics scripts
     "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/check-prerequisites.sh:*)",
     "Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate-report.py:*)",
     "Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fetch-crash-data.py:*)",
 
-    # generic safe utils used by the plugin
-    "Bash(test -f:*)",
+    # marker: prerequisites checked
     "Bash(touch .claude/crashlytics-prereqs-ok)",
 
     # MCP — read-only Crashlytics
@@ -94,7 +93,25 @@ SAFE_SET = [
 
 EXISTING = set(CURRENT["permissions"]["allow"])
 TO_ADD   = [r for r in SAFE_SET if r not in EXISTING]
+
+# Versions before 4.5.0 added these; they allow more than reading.
+OLD_MASKS = [f"Bash(git {c}:*)" for c in ("status", "log", "blame", "diff", "show", "fetch", "ls-files",
+                                          "rev-parse", "merge-base", "branch", "remote", "config --get")]
+LEFT_OVER = [r for r in OLD_MASKS if r in EXISTING]
 ```
+
+If `LEFT_OVER` is not empty, print it, whatever `TO_ADD` holds:
+
+```
+{SETTINGS_PATH} still has rules from an older version of this plugin, or your own:
+  Bash(git log:*)
+  ...
+They also allow commands that write: git log --output=<file>, git branch -D,
+git fetch --upload-pack=<command>. The plugin no longer needs them. Remove by hand
+those you did not add yourself.
+```
+
+Do not remove them yourself: a rule the user added looks the same.
 
 If `TO_ADD` is empty → inform user "All Crashlytics permissions already present in {SETTINGS_PATH}." and exit.
 
@@ -104,7 +121,7 @@ Print:
 
 ```
 Adding {N} new rule(s) to {SETTINGS_PATH}:
-  + Bash(git fetch:*)
+  + Bash(git fetch origin --quiet)
   + Bash(git ls-tree:*)
   + ...
 ```
@@ -150,12 +167,13 @@ Crashlytics allowlist installed.
   Added: {N} rule(s)
 
 Restart your current Claude Code session for permissions to take effect.
-Run /crashlytics:crash-report again — no permission prompts on read-only steps.
+Run /crashlytics:crash-report again — the calls listed above no longer ask (writes into .claude/ still may).
 ```
 
 ## Notes
 
-- The script never adds write/auth/destructive rules.
+- The script never adds auth or destructive rules.
+- Claude Code may still ask before the first write into `.claude/` (config, marker), whatever the rules say.
 - The script never modifies `permissions.deny` or other settings sections.
 - Existing rules are preserved (set-union merge, sorted output).
 - Re-run anytime — duplicate rules are deduplicated.

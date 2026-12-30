@@ -1,7 +1,7 @@
 ---
 description: "Analyze crash from Firebase Crashlytics. Auto-detects platform from config. Usage: /crash-report <issue_id | console_url | crash info>"
 argument-hint: "<issue_id | console_url | crash description>"
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/*), Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/*), Bash(git log:*), Bash(git blame:*), Bash(git diff:*), Bash(git show:*), Bash(git fetch:*), Bash(git ls-tree:*), Bash(git ls-files:*), Bash(git rev-parse:*), Bash(git merge-base:*), Bash(git branch:*), Bash(git remote:*), Bash(which firebase:*), Bash(firebase *:*), Bash(python3:*), Bash(echo:*), Bash(curl:*), Bash(mkdir:*), Bash(cat:*), Bash(test:*), Bash(touch:*), Task, Read, Glob, Grep, Agent, AskUserQuestion, mcp__plugin_crashlytics_firebase__crashlytics_get_issue, mcp__plugin_crashlytics_firebase__crashlytics_batch_get_events, mcp__plugin_crashlytics_firebase__crashlytics_list_events, mcp__plugin_crashlytics_firebase__crashlytics_get_report, mcp__plugin_crashlytics_firebase__crashlytics_list_notes, mcp__plugin_crashlytics_firebase__firebase_get_environment, mcp__plugin_crashlytics_firebase__firebase_list_apps, mcp__plugin_crashlytics_firebase__firebase_get_project, mcp__plugin_crashlytics_firebase__firebase_list_projects, mcp__plugin_crashlytics_firebase__firebase_get_sdk_config
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/*), Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/*), Bash(git fetch origin --quiet), Bash(git ls-tree:*), Bash(firebase login:list), Bash(firebase projects:list --json), Bash(firebase apps:list --project *), Bash(mkdir -p .claude), Bash(touch .claude/crashlytics-prereqs-ok), Task, Read, Glob, Grep, Agent, AskUserQuestion, mcp__plugin_crashlytics_firebase__crashlytics_get_issue, mcp__plugin_crashlytics_firebase__crashlytics_batch_get_events, mcp__plugin_crashlytics_firebase__crashlytics_list_events, mcp__plugin_crashlytics_firebase__crashlytics_get_report, mcp__plugin_crashlytics_firebase__crashlytics_list_notes, mcp__plugin_crashlytics_firebase__firebase_get_environment, mcp__plugin_crashlytics_firebase__firebase_list_apps, mcp__plugin_crashlytics_firebase__firebase_get_project, mcp__plugin_crashlytics_firebase__firebase_list_projects, mcp__plugin_crashlytics_firebase__firebase_get_sdk_config
 ---
 
 # Crash Analysis
@@ -149,9 +149,11 @@ The forensics agent writes its full report to `/tmp/crashlytics-forensics-{ISSUE
    as returned — a copy, no edits, no summary, no reformatting.
 
 2. Bash: python3 ${CLAUDE_PLUGIN_ROOT}/scripts/validate-report.py \
-           --console-url "{console_url}" \
+           --format {output_format} --console-url "{console_url}" \
            < /tmp/crashlytics-forensics-{ISSUE_ID}.md
 ```
+
+`{output_format}` is the config value (default `both`): the validator checks only the parts the report must have.
 
 Parse the YAML result:
 - `pass: true` → output the report from this file.

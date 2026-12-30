@@ -1,6 +1,6 @@
 ---
 description: Configure Crashlytics plugin settings (language, branch, platform, model, Firebase IDs)
-allowed-tools: Read, Write, Edit, AskUserQuestion, Bash(which firebase:*), Bash(firebase *:*), Glob
+allowed-tools: Read, Write, Edit, AskUserQuestion, Bash(firebase projects:list --json), Bash(firebase apps:list --project *), Glob
 ---
 
 # Crashlytics Plugin Configuration

@@ -155,9 +155,11 @@ The forensics agent writes its full report to `/tmp/crashlytics-forensics-{ISSUE
    as returned — a copy, no edits, no summary, no reformatting.
 
 2. Bash: python3 <this skill directory>/scripts/validate-report.py \
-           --console-url "{console_url}" \
+           --format {output_format} --console-url "{console_url}" \
            < /tmp/crashlytics-forensics-{ISSUE_ID}.md
 ```
+
+`{output_format}` is the config value (default `both`): the validator checks only the parts the report must have.
 
 Parse the YAML result:
 - `pass: true` → output the report from this file.

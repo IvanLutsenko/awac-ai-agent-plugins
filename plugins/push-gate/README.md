@@ -1,8 +1,14 @@
 # push-gate
 
-Asks before every `git push` the model runs. The question is Claude Code's own AskUserQuestion dialog: the full command, the repository, the branch and its upstream, how many commits go, and a warning for a force push or a protected branch (`release`, `master`, `main`). A click on «Пушить» lets that one call run. «Отмена», a typed answer, Esc or a session with no one to ask (`claude -p`) refuse it, and the model reads why.
+Asks before every `git push` the model runs. The question is Claude Code's own AskUserQuestion dialog: the full command, the repository, the branch and its upstream, how many commits go, and a warning for a force push, a push that deletes branches (`--delete`, `--mirror`, `--prune`, `:branch`) or a protected branch (`release`, `release/…`, `master`, `main`). A click on «Пушить» lets that one call run. «Отмена», a typed answer, Esc or a session with no one to ask (`claude -p`) refuse it, and the model reads why.
 
-Version: 0.3.0
+Version: 0.3.1
+
+## What's New in 0.3.1
+
+- Asks about pushes it used to miss: `git push>log`, `git -C $(…) push`, `git -c user.name="A B" push`, `git subtree push`, `gh repo create --push`, `gh pr new`, `codex --yolo`.
+- The dialog warns about a push that deletes branches and reads every push of the line, not only the first. `gh pr create -f` is no longer a force push, and `feature/main-screen` no longer a protected branch.
+- The guard below changed, update yours. The old snippet called a `deny` function it never defined, exited with 127 and let every push through.
 
 ## What's New in 0.3.0
 
@@ -36,9 +42,9 @@ Version: 0.3.0
 
 ## What it asks about
 
-- Any Bash command where `git`, then its global options (`-C <path>`, `-c <k=v>`, `--git-dir=…`, `--no-pager`), then `push` stand in a row. It catches `bash -c "git push"`, `( git push )`, `/usr/bin/git push`, `env git push`, a quoted `-C` path, a push on the second line or after a backslash-newline, and a git alias set inline with `-c alias.…`. The word `push` in a path, a `grep` pattern or a commit message does not count.
-- `glab … --push` and `gh pr create`, which push on their own.
-- `claude`, `codex` or `pi` started with their guards off (`--safe-mode`, `--bare`, `--dangerously-…`).
+- Any Bash command where `git`, then its global options (`-C <path>`, `-c <k=v>`, `--git-dir=…`, `--no-pager`), then `push` stand in a row. It catches `bash -c "git push"`, `( git push )`, `/usr/bin/git push`, `env git push`, option values with spaces in quotes, `$(…)` or backticks (`-C "$(pwd)"`, `-c user.name="A B"`), a push on the second line, after a backslash-newline or right before a redirect (`git push>log`), `git subtree push`, and a git alias set inline with `-c alias.…`. The word `push` in a path, a `grep` pattern or a commit message does not count.
+- `glab … --push`, `gh pr create` and `gh repo create … --push` (`new` is the same command), which push on their own.
+- `claude`, `codex` or `pi` started with their guards off (`--safe-mode`, `--bare`, `--yolo`, `--dangerously-…`).
 - A command over 2000 characters is refused outright: the dialog shows every command whole, so nothing can hide past its end.
 
 ## Pairing with a PreToolUse guard
@@ -47,18 +53,30 @@ Alone, the mod refuses every push the person did not confirm. It is not a wall, 
 
 ```bash
 IN=$(cat)
-CMD=$(printf '%s' "$IN" | jq -r '.tool_input.command // empty')
+CMD=$(printf '%s' "$IN" | jq -r '.tool_input.command // empty') || { echo 'push guard: jq could not read the command.' >&2; exit 2; }
 # Same rule as GIT_PUSH in hooks/register.ts; keep the two in step.
-read -r PUSH_RE <<'RE'
-(^|[^[:alnum:]_.-])git(([[:space:]]+(-C|-c|--git-dir|--work-tree|--namespace)([[:space:]]+|=)("[^"]*"|'[^']*'|[^[:space:]]+)|[[:space:]]+--?[[:alnum:]_-]+(=[^[:space:]]*)?))*[[:space:]]+["']?push([[:space:];&|)"']|$)|(^|[^[:alnum:]_.-])git[[:space:]]([^;&|]*[[:space:]])?-c[[:space:]]*alias\.
+# VAL: an option's value, one shell word; OPT: options before the subcommand.
+read -r VAL <<'RE'
+(\$?"[^"]*"|\$?'[^']*'|`[^`]*`|\$\(([^()]|\([^()]*\))*\)|\\.|[^[:space:]"'`\\$]|\$[^[:space:]"'`\\(])+
 RE
+OPT="([[:space:]]+(-C|-c|-P|--prefix|--git-dir|--work-tree|--namespace)[[:space:]]+$VAL|[[:space:]]+-[[:alnum:]_-]+(=($VAL)?)?)*"
+read -r END <<'RE'
+["']?push([[:space:];&|)"'<>`]|$)
+RE
+read -r OTHER <<'RE'
+(^|[^[:alnum:]_.-])git[[:space:]]([^;&|]*[[:space:]])?-c[[:space:]]*["']?alias\.|(^|[^[:alnum:]_.-])gh[[:space:]]+repo[[:space:]]+(create|new)[[:space:]]([^;&|]*[[:space:]])?["']?--push([^[:alnum:]_-]|$)
+RE
+PUSH_RE="(^|[^[:alnum:]_.-])git$OPT[[:space:]]+(subtree$OPT[[:space:]]+)?$END|$OTHER"
 if printf '%s\n' "$CMD" | awk '{ if (sub(/\\$/, "")) printf "%s ", $0; else print }' | grep -qE "$PUSH_RE"; then
   # The mod's mark for this very call: used once.
   ID=$(printf '%s' "$IN" | jq -r '.tool_use_id // empty')
   case "$ID" in *[!A-Za-z0-9_-]*|'') ;; *) rm "$HOME/.claude/push-gate/$ID" 2>/dev/null && exit 0 ;; esac
-  deny 'Push only through the push-gate dialog.'
+  echo 'Push only through the push-gate dialog.' >&2 # the model reads stderr
+  exit 2                                              # 2 denies the call; any other code lets it run
 fi
 ```
+
+`bash tests/test-guard.sh` runs this snippet over sample commands, `bash tests/test-guard.sh <file>` runs your own guard. Nothing is pushed.
 
 A guard with a coarser rule than the mod's denies pushes the mod never asks about; a finer one lets them through unasked.
 
@@ -70,4 +88,5 @@ The server is the real boundary: protect the branches that matter (no force push
 
 ```bash
 claude plugin test plugins/push-gate
+bash plugins/push-gate/tests/test-guard.sh
 ```
