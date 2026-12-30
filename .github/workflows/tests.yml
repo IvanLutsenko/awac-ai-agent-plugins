@@ -25,6 +25,17 @@ jobs:
       - name: plugin-cross-port + repo scripts (pytest)
         run: pip install pytest && pytest plugins/plugin-cross-port/tests tests/ -q
 
+      - name: Codex side and marketplace versions are up to date
+        run: python3 plugins/plugin-cross-port/scripts/cross_port.py marketplace check
+
+      - name: combined-review ticket fetcher and neutralizer
+        run: |
+          python3 plugins/combined-review/scripts/test_fetch_ticket.py
+          python3 plugins/combined-review/scripts/test_neutralize.py
+
+      - name: talk-deck scripts
+        run: bash plugins/talk-deck/tests/test_lib.sh
+
       - name: crashlytics report validator (fixtures)
         run: bash plugins/crashlytics/scripts/tests/run-tests.sh
 

@@ -80,12 +80,14 @@ class CliTest(unittest.TestCase):
     def test_marketplace_sync_returns_failure_for_invalid_authoritative_plugin(self):
         make_cc_marketplace(self.repo, ["one", "two"])
         make_cc_plugin(self.repo, "one")
-        (self.repo / "plugins/two").mkdir(parents=True)
+        make_cc_plugin(self.repo, "two")
         self.run_cli("marketplace", "attach", "--source", "claude-code")
+        (self.repo / "plugins/two/.claude-plugin/plugin.json").unlink()
 
         result = self.run_cli("marketplace", "sync")
 
         self.assertEqual(result.returncode, 1)
+        self.assertIn("FAILED two", result.stdout)
 
     def test_marketplace_check_returns_failure_after_generated_mutation(self):
         self.attach_one()

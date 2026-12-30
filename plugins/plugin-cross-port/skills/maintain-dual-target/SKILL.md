@@ -125,11 +125,11 @@ If source files change after planning, rerun `plugin adapt`.
 
 ## Publication and deletion
 
-Codex failed or review-required targets are published as
-`policy.installation: "NOT_AVAILABLE"`. Failed Claude Code targets are omitted
-from the Claude Code marketplace.
+Codex review-required targets are published as
+`policy.installation: "NOT_AVAILABLE"`. Review-required Claude Code targets are
+omitted from the Claude Code marketplace. When a conversion fails, sync exits 1
+and changes neither marketplace nor the marketplace state.
 
-When a canonical marketplace entry is removed, sync removes the whole
-`plugins/<name>/` directory only after validating that the path is local,
-inside `plugins_dir`, and has a basename matching the plugin name. Use Git for
-recovery.
+Sync never deletes a plugin directory. To remove a plugin, delete
+`plugins/<name>/` yourself together with its canonical marketplace entry. While
+the directory exists without an entry, sync fails and changes nothing.

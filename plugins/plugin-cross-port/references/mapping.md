@@ -90,8 +90,8 @@ accepts the extra key (`claude plugin validate` passes).
 | Codex `policy.products` | Preserved when present |
 | Codex `policy.installation` | Derived from reconciliation status |
 
-Codex failed or review-required targets are published as `NOT_AVAILABLE`.
-Failed Claude Code targets are omitted from the Claude Code marketplace.
+Codex review-required targets are published as `NOT_AVAILABLE`; a failed conversion changes no marketplace.
+Review-required Claude Code targets are omitted from the Claude Code marketplace.
 
 `0.7.0` implements the planned semantic adaptation workflow. It still does not
 pretend that hooks or ecosystem-specific paths have direct equivalents; it

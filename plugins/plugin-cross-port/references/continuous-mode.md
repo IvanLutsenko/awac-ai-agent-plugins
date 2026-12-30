@@ -26,8 +26,9 @@ The hook lives at `.githooks/pre-commit` and runs automatically before every com
 1. Scans staged files to find changed plugins
 2. Runs `cross_port.py marketplace sync --changed-only <plugins> --stage`
 3. Runs full sync when the canonical marketplace file is staged
-4. Stages generated output and deletions in the same commit
-5. Fails the commit on generated-side edits or conversion errors
+4. Stages generated output and its deletions, and nothing else, in the same commit
+5. Fails the commit on generated-side edits, conversion errors, partly staged plugin sources,
+   or a marketplace entry that is gone while the plugin directory is still there
 
 **Nothing to configure** — the hook is already wired. To verify it's active:
 
@@ -61,7 +62,7 @@ python3 plugins/plugin-cross-port/scripts/cross_port.py plugin switch-source plu
 |---|---|
 | Edit authoritative manifest or content | Yes — pre-commit regenerates target files |
 | Edit generated manifest or content | Rejected unless manually maintained |
-| Remove canonical marketplace entry | Yes — sync removes the plugin directory |
+| Remove canonical marketplace entry | Yes — delete the plugin directory yourself first, sync fails while it exists |
 | Edit shared `skills/<name>/SKILL.md` | Depends on plugin source and target conversion |
 | Edit `agents/*.md` | Yes — regenerates `skills/generated-from-agents/<name>/SKILL.md` |
 | Edit hooks in `plugin.json` | Warning only — no Codex equivalent |
@@ -90,6 +91,7 @@ The converter skips overwriting files listed here and emits a reminder notice in
 
 ## Publication asymmetry
 
-Codex marketplace entries for failed or review-required targets use
-`policy.installation: "NOT_AVAILABLE"`. Claude Code failed targets are omitted
-from the Claude Code marketplace; no disabled marketplace field is assumed.
+Codex marketplace entries for review-required targets use
+`policy.installation: "NOT_AVAILABLE"`. Review-required Claude Code targets are
+omitted from the Claude Code marketplace; no disabled marketplace field is assumed.
+A failed conversion publishes nothing: both marketplaces keep their last good content.

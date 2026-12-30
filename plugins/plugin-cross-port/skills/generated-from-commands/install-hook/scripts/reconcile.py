@@ -29,6 +29,21 @@ from plugin_state import load as load_state
 from plugin_state import new_plugin_state, save as save_state
 
 
+# What a converter reads, by source side.
+SOURCES = {
+    "claude-code": (".claude-plugin", "commands", "agents", "scripts"),
+    "codex": (".codex-plugin", "skills"),
+}
+
+# Removed from a plugin that joins codex_exclude.
+CODEX_ARTIFACTS = (
+    ".codex-plugin",
+    "skills/generated-from-commands",
+    ".plugin-cross-port",
+    ".plugin-cross-port.json",
+)
+
+
 @dataclass
 class PluginResult:
     name: str
@@ -56,6 +71,7 @@ class Reconciler:
         self.config = load_repo_config(self.repo_root)
         self.marketplace_state_path = self.repo_root / self.config["marketplace_state"]
         self.results: list[PluginResult] = []
+        self.written: set[str] = set()
 
     def attach_marketplace(
         self,
@@ -90,15 +106,12 @@ class Reconciler:
         for entry in selected_entries:
             name = entry["name"]
             plugin_path = self._entry_plugin_path(source, entry)
-            plugin_state = new_plugin_state(name, source)
-            save_state(plugin_path / ".plugin-cross-port.json", plugin_state)
             state["plugins"][name] = {
                 "path": self._rel(plugin_path),
                 "source_of_truth": source,
                 "status": "synced",
             }
-        save_state(self.marketplace_state_path, state)
-        return self._reconcile(selected_entries=selected_entries)
+        return self._reconcile(selected_entries=selected_entries, attach_state=state)
 
     def sync(
         self,
@@ -112,16 +125,104 @@ class Reconciler:
                 return validation
         if self.dry_run:
             return self._dry_run_reconcile(changed_only=changed_only)
+        state = self._load_marketplace_state()
+        canonical = state["source_marketplace"]
+        if stage and self._staged([canonical]) and self._unstaged([canonical]):
+            message = f"{canonical} has unstaged changes: stage or stash them"
+            return ReconcileReport([PluginResult("marketplace", "failed", "", message)], [])
         report = self._reconcile(changed_only=changed_only)
-        if stage and report.changed_paths == [] and report.exit_code == 0:
-            subprocess.run(["git", "add", "-A"], cwd=self.repo_root, check=True)
+        if stage and report.exit_code == 0:
+            report.results += self._stage_output(state)
         return report
+
+    def _stage_output(self, before: dict[str, Any]) -> list[PluginResult]:
+        """Stage what the last sync wrote or deleted.
+
+        Output is generated from the working tree. When a plugin has unstaged sources, its output
+        stays out of the index: it would not match the committed sources. If the commit changes
+        its sources too, no output can match, and that is a failure."""
+        state = self._load_marketplace_state()
+        failures = []
+        shared = (
+            self.marketplace_state_path,
+            self._marketplace_path("codex"),
+            self._marketplace_path("claude-code"),
+        )
+        paths = [path for path in map(self._rel, shared) if path in self.written]
+        by_hand: set[str] = set()
+        for result in self.results:
+            root = state["plugins"][result.name]["path"]
+            source = state["plugins"][result.name]["source_of_truth"]
+            sources = [f"{root}/{path}" for path in SOURCES[source]]
+            unstaged = self._unstaged(sources)
+            if unstaged:
+                if self._staged(sources):
+                    message = (
+                        f"{', '.join(sorted(unstaged))}: unstaged, and {result.target} files "
+                        "are generated from it. Stage or stash it"
+                    )
+                    failures.append(PluginResult(result.name, "failed", result.target, message))
+                continue
+            if source == "claude-code":
+                generated = (".codex-plugin", "skills/generated-from-*")
+            else:
+                generated = (".claude-plugin", "commands/generated-from-codex-*")
+            paths += [f"{root}/{path}" for path in (".plugin-cross-port.json", *generated)]
+            plugin_state = load_state(
+                self.repo_root / root / ".plugin-cross-port.json", default={}
+            )
+            by_hand |= {
+                f"{root}/{path}" for path in _as_list(plugin_state.get("manually_maintained"))
+            }
+        if failures:
+            return failures
+        detached = {
+            name: info["path"]
+            for name, info in before.get("plugins", {}).items()
+            if name not in state["plugins"]
+        }
+        for name in state.get("codex_exclude") or []:
+            detached.setdefault(name, f"{self.config['plugins_dir']}/{name}")
+        for name, root in detached.items():
+            if name in before.get("plugins", {}) and not (self.repo_root / root).exists():
+                paths.append(root)
+            else:
+                paths += [f"{root}/{artifact}" for artifact in CODEX_ARTIFACTS]
+
+        # Untracked files only when sync wrote them: a draft may sit in a generated directory.
+        new = self._git_paths(["ls-files", "--others", "--exclude-standard"], paths)
+        files = self._git_paths(["ls-files", "--cached"], paths) | (new & self.written)
+        subprocess.run(
+            ["git", "--literal-pathspecs", "add", "-A", "--", *sorted(files - by_hand)],
+            cwd=self.repo_root,
+            check=True,
+        )
+        return []
+
+    def _git_paths(self, command: list[str], paths: list[str]) -> set[str]:
+        result = subprocess.run(
+            ["git", *command, "-z", "--", *paths],
+            cwd=self.repo_root,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            check=True,
+        )
+        return set(result.stdout.split("\0")) - {""}
+
+    def _staged(self, paths: list[str]) -> set[str]:
+        return self._git_paths(["diff", "--cached", "--name-only"], paths)
+
+    def _unstaged(self, paths: list[str]) -> set[str]:
+        return self._git_paths(["diff", "--name-only"], paths) | self._git_paths(
+            ["ls-files", "--others", "--exclude-standard"], paths
+        )
 
     def check(self) -> ReconcileReport:
         with tempfile.TemporaryDirectory() as directory:
             copy_root = Path(directory) / "repo"
-            shutil.copytree(self.repo_root, copy_root, ignore=shutil.ignore_patterns(".git"))
-            before = _file_hashes(self.repo_root)
+            self._copy_repo(copy_root)
+            before = _file_hashes(copy_root)
             temp_report = Reconciler(copy_root)._reconcile()
             after = _file_hashes(copy_root)
             changed = [
@@ -129,13 +230,42 @@ class Reconciler:
                 for path in sorted(set(before) | set(after))
                 if before.get(path) != after.get(path)
             ]
-            return ReconcileReport(temp_report.results, changed)
+            return ReconcileReport(temp_report.results + self._version_mismatches(), changed)
+
+    def _version_mismatches(self) -> list[PluginResult]:
+        """Every Claude Code entry against its manifest, Codex-excluded plugins included."""
+        path = self._marketplace_path("claude-code")
+        entries = self._read_json(path).get("plugins", []) if path.exists() else []
+        mismatches = []
+        for entry in entries:
+            if "version" not in entry or not isinstance(entry.get("source", ""), str):
+                continue
+            manifest = self._entry_plugin_path("claude-code", entry) / ".claude-plugin/plugin.json"
+            if not manifest.exists():
+                continue
+            version = self._read_json(manifest).get("version")
+            if version != entry["version"]:
+                message = (
+                    f"{self._rel(path)} says {entry['version']}, "
+                    f"{self._rel(manifest)} says {version}"
+                )
+                mismatches.append(PluginResult(entry["name"], "failed", "claude-code", message))
+        return mismatches
+
+    def _copy_repo(self, target: Path) -> None:
+        """Links become files: through an absolute one, a run on the copy would write here."""
+        shutil.copytree(
+            self.repo_root,
+            target,
+            ignore=shutil.ignore_patterns(".git", "node_modules"),
+            ignore_dangling_symlinks=True,
+        )
 
     def _dry_run_reconcile(self, *, changed_only: set[str] | None = None) -> ReconcileReport:
         with tempfile.TemporaryDirectory() as directory:
             copy_root = Path(directory) / "repo"
-            shutil.copytree(self.repo_root, copy_root, ignore=shutil.ignore_patterns(".git"))
-            before = _file_hashes(self.repo_root)
+            self._copy_repo(copy_root)
+            before = _file_hashes(copy_root)
             temp_report = Reconciler(copy_root)._reconcile(changed_only=changed_only)
             after = _file_hashes(copy_root)
             changed = [
@@ -150,9 +280,12 @@ class Reconciler:
         *,
         selected_entries: list[dict[str, Any]] | None = None,
         changed_only: set[str] | None = None,
+        attach_state: dict[str, Any] | None = None,
     ) -> ReconcileReport:
+        """Marketplaces and their state are written only when no plugin failed."""
         self.results = []
-        state = self._load_marketplace_state()
+        self.written = set()
+        state = attach_state or self._load_marketplace_state()
         source = state["source_of_truth"]
         target = self._opposite(source)
         canonical_path = self.repo_root / state["source_marketplace"]
@@ -171,15 +304,13 @@ class Reconciler:
         canonical_names = [entry["name"] for entry in canonical.get("plugins", [])]
         active_names = [entry["name"] for entry in canonical_entries]
 
+        if selected_entries is None and changed_only is None:
+            self._drop_removed_plugins(state, set(canonical_names))
+            if self.results:
+                return ReconcileReport(self.results, [])
+
         sibling_path = self._marketplace_path(target)
         sibling = self._seed_or_load_marketplace(target, source, canonical, sibling_path)
-
-        for name in excluded:
-            remove_entry(sibling, name)
-            self._detach_codex_target(name, state)
-
-        if selected_entries is None and changed_only is None:
-            self._delete_removed_plugins(state, set(canonical_names))
 
         for entry in canonical_entries:
             name = entry["name"]
@@ -188,10 +319,14 @@ class Reconciler:
                 plugin_path / ".plugin-cross-port.json",
                 default=new_plugin_state(name, source),
             )
+            if attach_state is not None:
+                plugin_state["source_of_truth"] = source
             plugin_source = plugin_state.get("source_of_truth", source)
             plugin_target = self._opposite(plugin_source)
             snapshot = self._snapshot_plugin(plugin_path)
             try:
+                if attach_state is not None:
+                    save_state(plugin_path / ".plugin-cross-port.json", plugin_state)
                 self._run_converter(
                     plugin_path,
                     plugin_source,
@@ -267,32 +402,25 @@ class Reconciler:
                 )
             except BaseException as error:
                 self._restore_plugin(plugin_path, snapshot)
-                status = "failed"
-                state.setdefault("plugins", {})[name] = {
-                    "path": self._rel(plugin_path),
-                    "source_of_truth": plugin_source,
-                    "status": status,
-                    "last_error": str(error),
-                }
-                failed_state = new_plugin_state(name, plugin_source)
-                failed_state["status"] = status
-                failed_state["last_error"] = str(error)
-                if plugin_path.exists():
-                    save_state(plugin_path / ".plugin-cross-port.json", failed_state)
-                if target == "codex":
-                    source_path = f"./plugins/{name}"
-                    upsert_codex_entry(
-                        sibling,
-                        {"name": name},
-                        source_path,
-                        status,
-                        "Development",
-                    )
-                else:
-                    remove_entry(sibling, name)
-                self.results.append(PluginResult(name, status, plugin_target, str(error)))
+                self.results.append(
+                    PluginResult(name, "failed", plugin_target, str(error))
+                )
+            # Not in a finally: after a failed restore the snapshot is the only copy left.
+            if snapshot is not None:
+                shutil.rmtree(snapshot.parent)
 
-        order_names = canonical_names if changed_only is not None else active_names
+        if any(result.status == "failed" for result in self.results):
+            return ReconcileReport(self.results, [])
+
+        for name in excluded:
+            remove_entry(sibling, name)
+            self._detach_codex_target(name, state)
+
+        order_names = active_names
+        if changed_only is not None:
+            # Dropping an entry is up to a full sync, which runs when the canonical list is staged.
+            known = [entry["name"] for entry in sibling["plugins"]]
+            order_names = canonical_names + [n for n in known if n not in canonical_names]
         if target == "codex":
             sibling = reconcile_order(sibling, order_names)
         else:
@@ -305,7 +433,10 @@ class Reconciler:
             sibling = reconcile_order(sibling, synced_names)
 
         self._write_json(sibling_path, sibling)
-        self._write_json(canonical_path, canonical)
+        self.written |= {self._rel(sibling_path), self._rel(self.marketplace_state_path)}
+        if canonical != self._read_json(canonical_path):
+            self._write_json(canonical_path, canonical)
+            self.written.add(self._rel(canonical_path))
         save_state(self.marketplace_state_path, state)
         return ReconcileReport(self.results, [])
 
@@ -339,13 +470,12 @@ class Reconciler:
         plugins_dir = (self.repo_root / self.config["plugins_dir"]).resolve()
         if plugin_path.name != name or plugins_dir not in plugin_path.parents:
             return
-        for sub in (".codex-plugin", "skills/generated-from-commands", ".plugin-cross-port"):
+        for sub in CODEX_ARTIFACTS:
             artifact = plugin_path / sub
-            if artifact.exists():
+            if artifact.is_dir():
                 shutil.rmtree(artifact)
-        marker = plugin_path / ".plugin-cross-port.json"
-        if marker.exists():
-            marker.unlink()
+            elif artifact.exists():
+                artifact.unlink()
         state.get("plugins", {}).pop(name, None)
 
     def _validate_staged_generated_edits(
@@ -368,7 +498,7 @@ class Reconciler:
         # already matches the source of truth is allowed.
         with tempfile.TemporaryDirectory() as directory:
             copy_root = Path(directory) / "repo"
-            shutil.copytree(self.repo_root, copy_root, ignore=shutil.ignore_patterns(".git"))
+            self._copy_repo(copy_root)
             Reconciler(copy_root)._reconcile(changed_only=changed_only)
             for name in changed_only:
                 plugin_info = state.get("plugins", {}).get(name, {})
@@ -419,28 +549,26 @@ class Reconciler:
             "commands/generated-from-codex-"
         )
 
-    def _delete_removed_plugins(self, state: dict[str, Any], canonical_names: set[str]) -> None:
+    def _drop_removed_plugins(self, state: dict[str, Any], canonical_names: set[str]) -> None:
+        """Forget plugins whose entry and directory are both gone. A directory without an
+        entry may be a typo in the marketplace, and git cannot restore untracked files."""
         for name, info in list(state.get("plugins", {}).items()):
             if name in canonical_names:
                 continue
-            try:
-                plugin_path = (self.repo_root / info["path"]).resolve()
-                plugins_dir = (self.repo_root / self.config["plugins_dir"]).resolve()
-                if plugin_path.name != name:
-                    raise ValueError(f"Plugin path basename does not match {name}")
-                if plugins_dir not in plugin_path.parents:
-                    raise ValueError(f"Plugin path is outside plugins_dir: {plugin_path}")
-                if plugin_path.exists():
-                    shutil.rmtree(plugin_path)
+            if (self.repo_root / info["path"]).exists():
+                message = (
+                    f"entry {name} is gone from {state['source_marketplace']}: "
+                    f"restore it, or delete {info['path']} yourself"
+                )
+                self.results.append(PluginResult(name, "failed", "", message))
+            else:
                 del state["plugins"][name]
-            except Exception as error:
-                self.results.append(PluginResult(name, "failed", "", str(error)))
 
     def _run_converter(
         self, plugin_path: Path, source: str, *, skip_generated_skills: bool = False
     ) -> None:
         if source == "claude-code":
-            code = Converter(
+            converter = Converter(
                 plugin_path,
                 self.repo_root,
                 False,
@@ -448,16 +576,18 @@ class Reconciler:
                 False,
                 sync_marketplace=False,
                 skip_generated_skills=skip_generated_skills,
-            ).run()
+            )
         else:
-            code = ReverseConverter(
+            converter = ReverseConverter(
                 plugin_path,
                 self.repo_root,
                 False,
                 True,
                 False,
                 sync_marketplace=False,
-            ).run()
+            )
+        code = converter.run()
+        self.written |= set(converter.created)
         if code != 0:
             raise RuntimeError(f"converter exited {code}")
 
@@ -503,15 +633,23 @@ class Reconciler:
             return None
         temp_dir = Path(tempfile.mkdtemp(prefix="plugin-cross-port-snapshot-"))
         snapshot = temp_dir / plugin_path.name
-        shutil.copytree(plugin_path, snapshot)
+        try:
+            shutil.copytree(plugin_path, snapshot, symlinks=True)
+        except BaseException:
+            shutil.rmtree(temp_dir)
+            raise
         return snapshot
 
     def _restore_plugin(self, plugin_path: Path, snapshot: Path | None) -> None:
-        if plugin_path.exists():
-            shutil.rmtree(plugin_path)
-        if snapshot is not None and snapshot.exists():
-            shutil.copytree(snapshot, plugin_path)
-            shutil.rmtree(snapshot.parent)
+        try:
+            if plugin_path.exists():
+                shutil.rmtree(plugin_path)
+            if snapshot is not None:
+                shutil.copytree(snapshot, plugin_path, symlinks=True)
+        except OSError as error:
+            raise RuntimeError(
+                f"could not restore {plugin_path}, its files are in {snapshot}: {error}"
+            ) from error
 
     def _marketplace_path(self, source: str) -> Path:
         return self.repo_root / self.config[self._marketplace_config_key(source)]

@@ -38,15 +38,26 @@ changed_files=$(git diff --name-only "$range" 2>/dev/null)
 # obsidian-tracker
 if echo "$changed_files" | grep -q "^plugins/obsidian-tracker/"; then
   echo "==> obsidian-tracker changed, running tests..."
+  passed=""
+  not_run=""
 
   # Plugin structure + hooks (bats)
   if command -v bats &>/dev/null; then
-    bats "$REPO_ROOT/plugins/obsidian-tracker/tests/plugin_structure.bats" \
-         "$REPO_ROOT/plugins/obsidian-tracker/tests/hooks/"*.bats || {
+    # The tests write ~/.config/obsidian-tracker/config.json, which live tracker servers read;
+    # git hands hooks GIT_DIR of the repository being pushed.
+    bats_home="$(mktemp -d)" || exit 1
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE HOME="$bats_home" \
+      bats "$REPO_ROOT/plugins/obsidian-tracker/tests/plugin_structure.bats" \
+           "$REPO_ROOT/plugins/obsidian-tracker/tests/hooks/"*.bats
+    bats_status=$?
+    rm -rf "$bats_home"
+    if [ "$bats_status" -ne 0 ]; then
       echo "❌ obsidian-tracker bats tests failed. Push aborted."
       exit 1
-    }
+    fi
+    passed="$passed bats"
   else
+    not_run="$not_run bats"
     echo "⚠️  bats not installed, skipping hook tests (brew install bats-core)"
   fi
 
@@ -56,11 +67,14 @@ if echo "$changed_files" | grep -q "^plugins/obsidian-tracker/"; then
       echo "❌ obsidian-tracker vitest tests failed. Push aborted."
       exit 1
     }
+    passed="$passed vitest"
   else
+    not_run="$not_run vitest"
     echo "⚠️  MCP node_modules missing, skipping vitest (cd mcp && npm install)"
   fi
 
-  echo "✅ obsidian-tracker tests passed"
+  [ -n "$passed" ] && echo "✅ obsidian-tracker tests passed:$passed"
+  [ -n "$not_run" ] && echo "⚠️  obsidian-tracker tests NOT run:$not_run"
 
   # Test coverage check: block if changed source files lack corresponding tests
   missing_tests=()

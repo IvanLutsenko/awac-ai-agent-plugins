@@ -6,11 +6,13 @@ Usage:
 
 Does:
   1. Bumps version in plugins/{name}/.claude-plugin/plugin.json
-  2. Updates version string in plugins/{name}/README.md
-  3. Updates version in root README.md
-  4. Updates version in CLAUDE.md (Active Plugins)
+  2. Updates the version line in plugins/{name}/README.md
+  3. Updates the **Version:** line in the plugin's section of root README.md
+  4. Updates its "**name** (vX.Y.Z)" line in CLAUDE.md (Active Plugins)
   5. Updates version in root .claude-plugin/marketplace.json
   6. Updates plugins/{name}/.codex-plugin/plugin.json when present
+
+Every file is read and edited in memory first, so a broken one stops the run before any write.
 
 Does NOT:
   - Write changelog entries (the caller should do this — needs context)
@@ -25,6 +27,11 @@ import re
 import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+SEMVER = r'\d+\.\d+\.\d+'
+README_VERSION = re.compile(
+    r'^(.*\*\*Version:\*\* *|Version: *|## Version\s+)' + SEMVER, re.MULTILINE
+)
 
 
 def bump_version(version, bump_type):
@@ -44,72 +51,58 @@ def bump_version(version, bump_type):
     return f"{major}.{minor}.{patch}"
 
 
-def update_plugin_json(plugin_name, new_version):
-    path = os.path.join(REPO_ROOT, 'plugins', plugin_name, '.claude-plugin', 'plugin.json')
-    with open(path) as f:
-        data = json.load(f)
-    old_version = data['version']
+def read(path):
+    with open(path, encoding='utf-8') as f:
+        return f.read()
+
+
+def dump_json(data):
+    return json.dumps(data, indent=2, ensure_ascii=False) + '\n'
+
+
+def set_version(text, pattern, new_version):
+    """Put new_version after group 1 of the first match. None when there is no match."""
+    new_text, count = pattern.subn(lambda m: m.group(1) + new_version, text, count=1)
+    return new_text if count else None
+
+
+def set_section_version(text, plugin_name, new_version):
+    """The **Version:** line under the plugin's own heading: '### Talk Deck' is talk-deck."""
+    def norm(s):
+        return re.sub(r'[^a-z0-9]', '', s.lower())
+
+    lines = text.splitlines(keepends=True)
+    section = None
+    for i, line in enumerate(lines):
+        heading = re.match(r'#{2,4}\s+(.+)', line)
+        if heading:
+            section = norm(heading.group(1))
+        elif section == norm(plugin_name):
+            new_line = set_version(
+                line, re.compile(r'(\*\*Version:\*\*\s*)' + SEMVER), new_version
+            )
+            if new_line is not None:
+                lines[i] = new_line
+                return ''.join(lines)
+    return None
+
+
+def set_json_version(text, new_version):
+    """Set the version in a plugin manifest, package.json or package-lock.json."""
+    data = json.loads(text)
     data['version'] = new_version
-    with open(path, 'w') as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.write('\n')
-    return old_version, path
-
-
-def update_file_version(filepath, old_version, new_version, count=-1):
-    """Replace old_version with new_version in a file. Returns True if changed."""
-    with open(filepath) as f:
-        content = f.read()
-    if old_version not in content:
-        return False
-    new_content = content.replace(old_version, new_version, count)
-    with open(filepath, 'w') as f:
-        f.write(new_content)
-    return True
-
-
-def update_json_version(filepath, plugin_name, new_version):
-    """Update plugin version in a manifest or marketplace. Returns True if changed."""
-    with open(filepath) as f:
-        data = json.load(f)
-
-    changed = False
-    if data.get('name') == plugin_name and data.get('version') != new_version:
-        data['version'] = new_version
-        changed = True
-
-    for plugin in data.get('plugins', []):
-        if plugin.get('name') == plugin_name and plugin.get('version') != new_version:
-            plugin['version'] = new_version
-            changed = True
-
-    if changed:
-        with open(filepath, 'w') as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
-            f.write('\n')
-    return changed
-
-
-def update_npm_version(filepath, new_version):
-    """Set the root package version in package.json / package-lock.json."""
-    with open(filepath) as f:
-        data = json.load(f)
-
-    changed = False
-    if data.get('version') != new_version:
-        data['version'] = new_version
-        changed = True
-
     root_pkg = data.get('packages', {}).get('')  # package-lock v2/v3
-    if root_pkg is not None and root_pkg.get('version') != new_version:
+    if root_pkg is not None:
         root_pkg['version'] = new_version
-        changed = True
+    return dump_json(data)
 
-    if changed:
-        with open(filepath, 'w') as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
-            f.write('\n')
-    return changed
+
+def set_marketplace_version(text, plugin_name, new_version):
+    data = json.loads(text)
+    for entry in data.get('plugins', []):
+        if entry.get('name') == plugin_name:
+            entry['version'] = new_version
+    return dump_json(data)
 
 
 def main():
@@ -134,52 +127,42 @@ def main():
         print(f"ERROR: no plugin.json at {plugin_json}", file=sys.stderr)
         sys.exit(1)
 
-    # Read current version
-    with open(plugin_json) as f:
-        data = json.load(f)
-    old_version = data['version']
+    old_version = json.loads(read(plugin_json))['version']
     new_version = bump_version(old_version, bump_type)
 
-    # 1. Update plugin.json
-    data['version'] = new_version
-    with open(plugin_json, 'w') as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.write('\n')
+    plugin_rel = f"plugins/{plugin_name}"
+    claude_md_line = re.compile(r'(\*\*' + re.escape(plugin_name) + r'\*\* *\(v)' + SEMVER)
 
-    updated = [f"plugins/{plugin_name}/.claude-plugin/plugin.json"]
+    def bump_json(text):
+        return set_json_version(text, new_version)
 
-    # 2. Update plugin README.md
-    plugin_readme = os.path.join(plugin_dir, 'README.md')
-    if os.path.isfile(plugin_readme) and update_file_version(plugin_readme, old_version, new_version, count=1):
-        updated.append(f"plugins/{plugin_name}/README.md")
+    edits = {
+        f"{plugin_rel}/README.md": lambda t: set_version(t, README_VERSION, new_version),
+        "README.md": lambda t: set_section_version(t, plugin_name, new_version),
+        "CLAUDE.md": lambda t: set_version(t, claude_md_line, new_version),
+        ".claude-plugin/marketplace.json": lambda t: set_marketplace_version(t, plugin_name, new_version),
+        f"{plugin_rel}/.codex-plugin/plugin.json": bump_json,
+        f"{plugin_rel}/mcp/package.json": bump_json,
+        f"{plugin_rel}/mcp/package-lock.json": bump_json,
+        # Last: until it is written, a rerun starts from the same old version.
+        f"{plugin_rel}/.claude-plugin/plugin.json": bump_json,
+    }
+    new_texts = {}
+    no_version_line = []
+    for rel, edit in edits.items():
+        path = os.path.join(REPO_ROOT, rel)
+        if not os.path.isfile(path):
+            continue
+        text = read(path)
+        new_text = edit(text)
+        if new_text is None:
+            no_version_line.append(rel)
+        elif new_text != text:
+            new_texts[rel] = new_text
 
-    # 3. Update root README.md
-    root_readme = os.path.join(REPO_ROOT, 'README.md')
-    # count=1: дальше по файлу идут исторические заголовки "What's New in <old>",
-    # и замена всех вхождений переподписывает прошлый changelog новой версией.
-    if os.path.isfile(root_readme) and update_file_version(root_readme, old_version, new_version, count=1):
-        updated.append("README.md")
-
-    # 4. Update CLAUDE.md
-    claude_md = os.path.join(REPO_ROOT, 'CLAUDE.md')
-    if os.path.isfile(claude_md) and update_file_version(claude_md, old_version, new_version):
-        updated.append("CLAUDE.md")
-
-    # 5. Update root marketplace.json if exists
-    marketplace = os.path.join(REPO_ROOT, '.claude-plugin', 'marketplace.json')
-    if os.path.isfile(marketplace) and update_json_version(marketplace, plugin_name, new_version):
-        updated.append(".claude-plugin/marketplace.json")
-
-    # 6. Keep dual-target plugin manifest in sync
-    codex_manifest = os.path.join(plugin_dir, '.codex-plugin', 'plugin.json')
-    if os.path.isfile(codex_manifest) and update_json_version(codex_manifest, plugin_name, new_version):
-        updated.append(f"plugins/{plugin_name}/.codex-plugin/plugin.json")
-
-    # 7. Keep bundled MCP server package version in sync
-    for lock in ('package.json', 'package-lock.json'):
-        pkg = os.path.join(plugin_dir, 'mcp', lock)
-        if os.path.isfile(pkg) and update_npm_version(pkg, new_version):
-            updated.append(f"plugins/{plugin_name}/mcp/{lock}")
+    for rel, text in new_texts.items():
+        with open(os.path.join(REPO_ROOT, rel), 'w', encoding='utf-8') as f:
+            f.write(text)
 
     # Output summary
     print("publish:")
@@ -188,8 +171,12 @@ def main():
     print(f"  new_version: {new_version}")
     print(f"  bump: {bump_type}")
     print(f"  updated_files:")
-    for f in updated:
-        print(f"    - {f}")
+    for rel in new_texts:
+        print(f"    - {rel}")
+    if no_version_line:
+        print("  no_version_line:")
+        for rel in no_version_line:
+            print(f"    - {rel}")
     print(f"  remaining:")
     print(f"    - Add changelog entry to plugins/{plugin_name}/README.md")
     print(f"    - Add 'What\\'s New' to root README.md")
