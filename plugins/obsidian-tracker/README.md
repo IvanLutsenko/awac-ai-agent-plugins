@@ -94,7 +94,7 @@ Session + structured summary saved to Obsidian
 
 ### Orphan recovery
 
-If a session was interrupted (terminal closed, crash), the startup hook detects stale tracking files (>5 min old) and auto-saves them to Obsidian before starting a new session.
+If a session was interrupted (terminal closed, crash), the startup hook detects stale tracking files (>5 min old) and auto-saves them to Obsidian before starting a new session. If the project is not in the vault, its short name fits several projects, or a folder cannot be written, the hook says that nothing was saved and keeps the file.
 
 ### Tracking file
 
@@ -241,9 +241,17 @@ To disable auto-allow entirely, disable the plugin or remove the `PermissionRequ
 
 ## Version
 
-4.5.9
+4.5.10
 
 ## Changelog
+
+### 4.5.10
+- **Fixed:** the session of a subproject tracked by its short name is saved by the hooks. It used to be looked up only at the top of the vault, so it was never saved.
+- **Fixed:** the startup hook says "saved to vault" only when it is. Otherwise it says that nothing was saved and where the record is.
+- **Fixed:** `updateProject` refuses a status, repository or local path when the project has no dashboard to keep them, and changes nothing. It used to report success. `updateTask` says when the completion date and time spent were not saved.
+- **Fixed:** notes and boards with Windows line endings are read and updated. Properties used to stay unchanged, `linkEntity` added a second block of them, and a board got a second set of columns.
+- **Fixed:** the hook that saves a session does not write outside the vault when the tracked name is `..` or alike.
+- **Fixed:** a bug or decision with ".md" in its title is shown under its full title, so `closeBug` finds it by the title you see.
 
 ### 4.5.9
 - **Fixed:** `addBug` refuses a title that is already taken. It used to overwrite the old report with its attempted fixes, resolution and status, and report success.

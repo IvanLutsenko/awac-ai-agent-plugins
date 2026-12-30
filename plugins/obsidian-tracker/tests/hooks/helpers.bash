@@ -23,6 +23,27 @@ teardown_tracking_dir() {
   [ -n "$TEST_DIR" ] && rm -rf "$TEST_DIR"
 }
 
+# Mock vault + config
+setup_vault() {
+  VAULT_DIR="$(mktemp -d)"
+  CONFIG_DIR="$HOME/.config/obsidian-tracker"
+  CONFIG_FILE="$CONFIG_DIR/config.json"
+  # Never write the fixture into the real config, even if helpers.bash breaks
+  [[ "$CONFIG_FILE" == "$BATS_TEST_TMPDIR"/* ]] || return 1
+  mkdir -p "$CONFIG_DIR"
+  echo "{\"vaultPath\":\"$VAULT_DIR\",\"initialized\":true}" > "$CONFIG_FILE"
+}
+
+teardown_vault() {
+  [ -n "$VAULT_DIR" ] && rm -rf "$VAULT_DIR"
+}
+
+setup_vault_project() {
+  local project="${1:-test-project}"
+  mkdir -p "$VAULT_DIR/$project/Sessions"
+  touch "$VAULT_DIR/$project/Board.md"
+}
+
 # Create a tracking file with given content or default
 create_tracking_file() {
   local project="${1:-test-project}"

@@ -5,7 +5,7 @@
  */
 import fs from "fs/promises";
 import path from "path";
-import { BOARD_COLUMNS, validateVaultPath, parseMarkdown, parseBoard, writeBoard, getNextTaskId, getNextDecisionId, updateTaskFrontmatter, getProjectPath, sanitizeTitle, walkMarkdownFiles, formatTaskId, taskFileRegex, taskLinkRegex, withVaultLock, readIfExists, writeFileAtomic, renderSessionEntry, } from "./helpers.js";
+import { BOARD_COLUMNS, validateVaultPath, parseMarkdown, parseBoard, writeBoard, getNextTaskId, getNextDecisionId, updateTaskFrontmatter, readNote, getProjectPath, sanitizeTitle, walkMarkdownFiles, formatTaskId, taskFileRegex, taskLinkRegex, withVaultLock, readIfExists, writeFileAtomic, renderSessionEntry, } from "./helpers.js";
 /** Join a caller-supplied name onto base. Refuses base itself ("", ".") and anything above it ("../x"). */
 function resolveInside(base, name) {
     const target = path.join(base, name);
@@ -123,7 +123,7 @@ async function scanProject(projectPath, name, archived, isSubproject = false) {
     let openBugs = 0;
     for (const bf of bugFiles) {
         try {
-            const bugContent = await fs.readFile(path.join(projectPath, bf), "utf-8");
+            const bugContent = await readNote(path.join(projectPath, bf));
             if (!bugContent.includes("**Status:** Closed"))
                 openBugs++;
         }
@@ -226,9 +226,9 @@ export async function getProject(vaultPath, args) {
     try {
         const allFiles = (await fs.readdir(projectPath)).filter(f => f.startsWith("BUG -") && f.endsWith(".md"));
         for (const bf of allFiles) {
-            const title = bf.replace("BUG - ", "").replace(".md", "");
+            const title = bf.replace("BUG - ", "").replace(/\.md$/, "");
             try {
-                const bugContent = await fs.readFile(path.join(projectPath, bf), "utf-8");
+                const bugContent = await readNote(path.join(projectPath, bf));
                 const isClosed = bugContent.includes("**Status:** Closed");
                 const priorityMatch = bugContent.match(/\*\*Priority:\*\* (\w+)/);
                 bugs.push({
@@ -435,7 +435,7 @@ export async function search(vaultPath, args) {
             break;
         let content;
         try {
-            content = await fs.readFile(filePath, "utf-8");
+            content = await readNote(filePath);
         }
         catch {
             continue;
@@ -573,7 +573,7 @@ export const closeBug = projectWriter(async (vaultPath, args) => {
         throw new Error(`"${args.title}" fits several bugs, none was closed. Give the full title: ${found.map(titleOf).join("; ")}`);
     }
     const bugPath = path.join(projectPath, bugFile);
-    let content = await fs.readFile(bugPath, "utf-8");
+    let content = await readNote(bugPath);
     if (!content.includes("**Status:** Open")) {
         throw new Error(`Bug "${titleOf(bugFile)}" has no open status, nothing was changed: ${bugPath}`);
     }
@@ -698,7 +698,9 @@ export const updateTask = projectWriter(async (vaultPath, args) => {
     columns.get(targetStatus).push(taskLine);
     await writeBoard(boardPath, columns);
     // Update task file frontmatter
-    if (actual || targetStatus === "Done") {
+    const needsNote = Boolean(actual) || targetStatus === "Done";
+    let noteSaved = false;
+    if (needsNote) {
         const files = await fs.readdir(projectPath);
         const taskFile = files.find(f => taskFileRegex(taskId).test(f));
         if (taskFile) {
@@ -708,7 +710,7 @@ export const updateTask = projectWriter(async (vaultPath, args) => {
             if (targetStatus === "Done") {
                 updates.completed = new Date().toISOString().split("T")[0];
             }
-            await updateTaskFrontmatter(path.join(projectPath, taskFile), updates);
+            noteSaved = await updateTaskFrontmatter(path.join(projectPath, taskFile), updates);
         }
     }
     return {
@@ -719,8 +721,9 @@ export const updateTask = projectWriter(async (vaultPath, args) => {
                     taskId,
                     from: sourceColumn,
                     to: targetStatus,
-                    actual: actual ?? null,
-                    message: `Task TASK-${taskId}: ${sourceColumn} → ${targetStatus}`,
+                    actual: noteSaved ? actual ?? null : null,
+                    message: `Task TASK-${taskId}: ${sourceColumn} → ${targetStatus}`
+                        + (needsNote && !noteSaved ? ". Completion date and time spent were not saved: its note is missing or has no properties" : ""),
                 }, null, 2),
             }],
     };
@@ -802,6 +805,18 @@ export const updateProject = projectWriter(async (vaultPath, args) => {
     const readmePath = path.join(projectPath, "README.md");
     const oldReadme = args.description || args.context ? await readIfExists(readmePath) : null;
     let readme = oldReadme;
+    // Update README description
+    let descriptionInReadme = false;
+    if (args.description && readme !== null) {
+        // Replace first paragraph after the heading
+        const lines = readme.split("\n");
+        const headingIdx = lines.findIndex(l => l.startsWith("# "));
+        if (headingIdx !== -1 && headingIdx + 2 < lines.length) {
+            lines[headingIdx + 2] = args.description;
+            readme = lines.join("\n");
+            descriptionInReadme = true;
+        }
+    }
     // Update dashboard frontmatter
     const dashboardPath = path.join(projectPath, "!Project Dashboard.md");
     const updates = {};
@@ -813,25 +828,20 @@ export const updateProject = projectWriter(async (vaultPath, args) => {
         updates.repository = args.repository;
     if (args.localPath)
         updates.localPath = args.localPath;
+    let dashboardSaved = false;
     if (Object.keys(updates).length > 0) {
         try {
-            await updateTaskFrontmatter(dashboardPath, updates);
+            dashboardSaved = await updateTaskFrontmatter(dashboardPath, updates);
         }
         catch (err) {
             if (err?.code !== "ENOENT")
                 throw err;
-            // No dashboard — update README description instead
         }
     }
-    // Update README description
-    if (args.description && readme !== null) {
-        // Replace first paragraph after the heading
-        const lines = readme.split("\n");
-        const headingIdx = lines.findIndex(l => l.startsWith("# "));
-        if (headingIdx !== -1 && headingIdx + 2 < lines.length) {
-            lines[headingIdx + 2] = args.description;
-            readme = lines.join("\n");
-        }
+    // Without a dashboard only the description has another place, README
+    const homeless = dashboardSaved ? [] : Object.keys(updates).filter(key => key !== "description" || !descriptionInReadme);
+    if (homeless.length > 0) {
+        throw new Error(`"${args.project}" has no "!Project Dashboard.md" with properties, so there is no place for ${homeless.join(", ")}. Nothing was changed: create it or leave these fields out.`);
     }
     // Append context to README, create it if missing
     if (args.context) {
@@ -937,7 +947,7 @@ export async function getResumeContext(vaultPath, args) {
         const summaryFiles = sessionFiles.filter(f => f.startsWith("Summary-")).sort().reverse();
         if (summaryFiles.length > 0) {
             const parsed = await parseMarkdown(path.join(sessionsPath, summaryFiles[0]));
-            const content = await fs.readFile(path.join(sessionsPath, summaryFiles[0]), "utf-8");
+            const content = await readNote(path.join(sessionsPath, summaryFiles[0]));
             const extractSection = (section) => {
                 const regex = new RegExp(`## ${section}\\n([\\s\\S]*?)(?=\\n## |$)`);
                 const match = content.match(regex);
@@ -946,7 +956,7 @@ export async function getResumeContext(vaultPath, args) {
                 return match[1].trim().split("\n").filter(l => l.startsWith("- ")).map(l => l.slice(2));
             };
             latestSummary = {
-                date: parsed.frontmatter.date || summaryFiles[0].replace("Summary-", "").replace(".md", ""),
+                date: parsed.frontmatter.date || summaryFiles[0].replace("Summary-", "").replace(/\.md$/, ""),
                 completed: extractSection("Completed"),
                 decisions: extractSection("Decisions"),
                 blockers: extractSection("Blockers"),
@@ -974,11 +984,11 @@ export async function getResumeContext(vaultPath, args) {
     const openBugs = [];
     for (const bf of bugFiles) {
         try {
-            const bugContent = await fs.readFile(path.join(projectPath, bf), "utf-8");
+            const bugContent = await readNote(path.join(projectPath, bf));
             if (!bugContent.includes("**Status:** Closed")) {
                 const priorityMatch = bugContent.match(/\*\*Priority:\*\*\s*(\w+)/);
                 openBugs.push({
-                    title: bf.replace("BUG - ", "").replace(".md", ""),
+                    title: bf.replace("BUG - ", "").replace(/\.md$/, ""),
                     priority: priorityMatch ? priorityMatch[1] : "medium",
                 });
             }
@@ -998,7 +1008,7 @@ export async function getResumeContext(vaultPath, args) {
                     const idMatch = df.match(/^(DEC-\d+)/);
                     activeDecisions.push({
                         id: idMatch ? idMatch[1] : df,
-                        title: df.replace(/^DEC-\d+\s*-\s*/, "").replace(".md", ""),
+                        title: df.replace(/^DEC-\d+\s*-\s*/, "").replace(/\.md$/, ""),
                         date: parsed.frontmatter.date || "",
                     });
                 }
@@ -1106,7 +1116,7 @@ export async function getDecision(vaultPath, args) {
     if (!decFile)
         throw new Error(`Decision DEC-${idStr} not found`);
     const filePath = path.join(decisionsPath, decFile);
-    const fileContent = await fs.readFile(filePath, "utf-8");
+    const fileContent = await readNote(filePath);
     const parsed = await parseMarkdown(filePath);
     const extractSection = (section) => {
         const regex = new RegExp(`## ${section}\\n([\\s\\S]*?)(?=\\n## |$)`);
@@ -1118,7 +1128,7 @@ export async function getDecision(vaultPath, args) {
                 type: "text",
                 text: JSON.stringify({
                     id: `DEC-${idStr}`,
-                    title: decFile.replace(/^DEC-\d+\s*-\s*/, "").replace(".md", ""),
+                    title: decFile.replace(/^DEC-\d+\s*-\s*/, "").replace(/\.md$/, ""),
                     status: parsed.frontmatter.status || "Unknown",
                     date: parsed.frontmatter.date || "",
                     context: extractSection("Context"),
@@ -1145,10 +1155,10 @@ export const closeDecision = projectWriter(async (vaultPath, args) => {
     if (!decFile)
         throw new Error(`Decision DEC-${idStr} not found`);
     const filePath = path.join(decisionsPath, decFile);
-    let content = await fs.readFile(filePath, "utf-8");
+    let content = await readNote(filePath);
     content = content.replace(/^status: Active$/m, "status: Closed");
     if (args.reason) {
-        content = content.replace(/## Consequences/, `## Close Reason\n${args.reason}\n\n## Consequences`);
+        content = content.replace(/## Consequences/, () => `## Close Reason\n${args.reason}\n\n## Consequences`);
     }
     await writeFileAtomic(filePath, content);
     return {
@@ -1173,7 +1183,7 @@ export const supersedeDecision = projectWriter(async (vaultPath, args) => {
         throw new Error(`Decision DEC-${oldIdStr} not found`);
     // Read before creating the new one: if this fails, no half-made pair is left
     const oldFilePath = path.join(decisionsPath, oldDecFile);
-    let oldContent = await fs.readFile(oldFilePath, "utf-8");
+    let oldContent = await readNote(oldFilePath);
     // Create new decision
     const newId = await getNextDecisionId(projectPath);
     const newIdStr = String(newId).padStart(3, "0");
@@ -1245,7 +1255,7 @@ export async function listDecisions(vaultPath, args) {
                 const idMatch = df.match(/^(DEC-\d+)/);
                 decisions.push({
                     id: idMatch ? idMatch[1] : df,
-                    title: df.replace(/^DEC-\d+\s*-\s*/, "").replace(".md", ""),
+                    title: df.replace(/^DEC-\d+\s*-\s*/, "").replace(/\.md$/, ""),
                     status,
                     date: parsed.frontmatter.date || "",
                 });
@@ -1294,7 +1304,7 @@ export const linkEntity = projectWriter(async (vaultPath, args) => {
     else {
         throw new Error(`Unknown entity format: ${entity}. Use TASK-N, BUG - Title, or DEC-NNN`);
     }
-    let content = await fs.readFile(filePath, "utf-8");
+    let content = await readNote(filePath);
     const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
     if (fmMatch) {
         let fm = fmMatch[1];
@@ -1313,7 +1323,7 @@ export const linkEntity = projectWriter(async (vaultPath, args) => {
                 // Merge with existing values
                 const existing = match[1] ? match[1].split(",").map(s => s.trim().replace(/"/g, "")).filter(Boolean) : [];
                 const merged = [...new Set([...existing, ...values])];
-                fm = fm.replace(regex, `${key}: [${merged.map(v => `"${v}"`).join(", ")}]`);
+                fm = fm.replace(regex, () => `${key}: [${merged.map(v => `"${v}"`).join(", ")}]`);
             }
             else {
                 // Add new field

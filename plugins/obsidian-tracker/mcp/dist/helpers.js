@@ -67,9 +67,17 @@ export function sanitizeTitle(title, maxLength = 180) {
 }
 // --- File helpers ---
 /** Content of a file, or null if there is none. Any other error propagates: unreadable is not empty. */
+// A note saved on Windows ends its first line with \r\n. The tools see \n only: readNote takes \r away,
+// writeFileAtomic puts it back.
+// shortcut: the first line decides for the whole note; go line by line if notes with mixed endings turn up.
+const hasWindowsLines = (text) => /^[^\n]*\r\n/.test(text);
+export async function readNote(filePath) {
+    const text = await fs.readFile(filePath, "utf-8");
+    return hasWindowsLines(text) ? text.replace(/\r\n/g, "\n") : text;
+}
 export async function readIfExists(filePath) {
     try {
-        return await fs.readFile(filePath, "utf-8");
+        return await readNote(filePath);
     }
     catch (err) {
         if (err?.code === "ENOENT")
@@ -107,6 +115,8 @@ export async function writeFileAtomic(filePath, content) {
     }
     await fs.access(target, fs.constants.W_OK); // rename would replace a read-only note
     const { mode } = await fs.stat(target);
+    if (hasWindowsLines(await fs.readFile(target, "utf-8")))
+        content = content.replace(/\r?\n/g, "\r\n");
     const tmp = path.join(path.dirname(target), `.obsidian-tracker-${randomUUID()}.tmp`);
     try {
         await fs.writeFile(tmp, content, { flag: "wx", mode });
@@ -120,22 +130,7 @@ export async function writeFileAtomic(filePath, content) {
 }
 // --- Markdown helpers ---
 export async function parseMarkdown(filePath) {
-    const content = await fs.readFile(filePath, "utf-8");
-    const frontmatterMatch = content.match(/^---\n([\s\S]*?)\n---\n/);
-    let frontmatter = {};
-    let body = content;
-    if (frontmatterMatch) {
-        const fm = frontmatterMatch[1];
-        body = content.slice(frontmatterMatch[0].length);
-        for (const line of fm.split("\n")) {
-            const match = line.match(/^([\w-]+):\s*(.+)$/);
-            if (match) {
-                const [, key, value] = match;
-                frontmatter[key] = value.replace(/^["']|["']$/g, "");
-            }
-        }
-    }
-    return { frontmatter, body };
+    return parseMarkdownContent(await readNote(filePath));
 }
 /**
  * Parse frontmatter from raw string content (no file I/O).
@@ -456,15 +451,16 @@ export async function getNextDecisionId(projectPath) {
         .map(m => parseInt(m[1], 10));
     return ids.length > 0 ? Math.max(...ids) + 1 : 1;
 }
+/** Returns false, with the note unchanged, when the note has no properties. */
 export async function updateTaskFrontmatter(taskPath, updates) {
-    let content = await fs.readFile(taskPath, "utf-8");
+    let content = await readNote(taskPath);
     const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
     if (fmMatch) {
         let fm = fmMatch[1];
         for (const [key, value] of Object.entries(updates)) {
             const regex = new RegExp(`^${key}:.*$`, "m");
             if (regex.test(fm)) {
-                fm = fm.replace(regex, `${key}: ${value}`);
+                fm = fm.replace(regex, () => `${key}: ${value}`); // a function: "$&" in the value stays text
             }
             else {
                 fm += `\n${key}: ${value}`;
@@ -473,6 +469,7 @@ export async function updateTaskFrontmatter(taskPath, updates) {
         content = `---\n${fm}\n---` + content.slice(fmMatch[0].length);
         await writeFileAtomic(taskPath, content);
     }
+    return fmMatch !== null;
 }
 /**
  * Recursively list all .md files under root (absolute paths).

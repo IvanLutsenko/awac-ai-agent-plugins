@@ -33,7 +33,7 @@ teardown() { teardown_tracking_dir; }
   create_tracking_file "proj" ""
   result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-resume.sh")
   msg=$(echo "$result" | jq -r '.systemMessage')
-  [[ "$msg" == *"proj"* ]]
+  [[ "$msg" == *"proj"* ]] || return 1
   # Should not have trailing " — "
   [[ "$msg" != *" — "* ]]
 }

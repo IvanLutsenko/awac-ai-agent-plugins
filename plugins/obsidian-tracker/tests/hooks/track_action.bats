@@ -19,7 +19,7 @@ teardown() { teardown_tracking_dir; }
   [ "$result" = "{}" ]
 
   actions=$(jq -r '.actions[0]' "$TRACKING_FILE")
-  [[ "$actions" == *"✏️"* ]]
+  [[ "$actions" == *"✏️"* ]] || return 1
   [[ "$actions" == *"MyFile.kt"* ]]
 }
 
@@ -29,7 +29,7 @@ teardown() { teardown_tracking_dir; }
   [ "$result" = "{}" ]
 
   actions=$(jq -r '.actions[0]' "$TRACKING_FILE")
-  [[ "$actions" == *"📝"* ]]
+  [[ "$actions" == *"📝"* ]] || return 1
   [[ "$actions" == *"NewFile.kt"* ]]
 }
 
@@ -75,7 +75,7 @@ teardown() { teardown_tracking_dir; }
   tool_input_edit "$TEST_DIR" "/very/deep/nested/path/to/Feature.kt" "Edit" | "$HOOKS_DIR/track-action.sh" >/dev/null
 
   action=$(jq -r '.actions[0]' "$TRACKING_FILE")
-  [[ "$action" == *"Feature.kt"* ]]
+  [[ "$action" == *"Feature.kt"* ]] || return 1
   # Should NOT contain the full path
   [[ "$action" != *"/very/deep"* ]]
 }

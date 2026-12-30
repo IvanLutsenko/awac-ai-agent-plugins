@@ -3,8 +3,8 @@
 
 load helpers
 
-setup() { setup_tracking_dir; }
-teardown() { teardown_tracking_dir; }
+setup() { setup_tracking_dir; setup_vault; }
+teardown() { teardown_tracking_dir; teardown_vault; }
 
 @test "no tracking file → empty JSON (tracking starts on first command)" {
   rm -f "$TRACKING_FILE"
@@ -30,6 +30,7 @@ teardown() { teardown_tracking_dir; }
 }
 
 @test "stale tracking file is an orphan west of UTC too" {
+  setup_vault_project "stale-project"
   create_tracking_file "stale-project" "old goal" "$(jq -nr 'now - 600 | todate')"
   result=$(hook_input "$TEST_DIR" | TZ=America/New_York "$HOOKS_DIR/session-startup.sh")
   assert_json_field "$result" ".systemMessage" "Orphan session [stale-project] saved to vault."
@@ -42,13 +43,34 @@ teardown() { teardown_tracking_dir; }
   else
     OLD_TS=$(date -u -v-10M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)
   fi
+  setup_vault_project "parent/stale-project"
   create_tracking_file "stale-project" "old goal" "$OLD_TS"
 
   result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-startup.sh")
   assert_valid_json "$result"
   msg=$(echo "$result" | jq -r '.systemMessage')
-  [[ "$msg" == *"Orphan session"* ]]
-  [[ "$msg" == *"stale-project"* ]]
+  [ "$msg" = "Orphan session [stale-project] saved to vault." ]
+  grep -q "old goal" "$VAULT_DIR/parent/stale-project/Sessions/Session - "*.md
+  [ ! -f "$TRACKING_FILE" ]
+}
+
+@test "orphan whose project is not in the vault → says it was not saved, keeps the record" {
+  create_tracking_file "gone-project" "old goal" "$(jq -nr 'now - 600 | todate')"
+  result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-startup.sh")
+  msg=$(echo "$result" | jq -r '.systemMessage')
+  [[ "$msg" == "Orphan session [gone-project] was NOT saved"* ]] || return 1
+  [[ "$msg" == *"$TRACKING_FILE"* ]] || return 1
+  [ -f "$TRACKING_FILE" ]
+}
+
+@test "orphan in a folder with a quote in its name is saved" {
+  setup_vault_project "stale-project"
+  create_tracking_file "stale-project" "old goal" "$(jq -nr 'now - 600 | todate')"
+  odd="$TEST_DIR/a\"b\\c"
+  mkdir "$odd"
+  mv "$TRACKING_DIR" "$odd/.claude"
+  jq -n --arg cwd "$odd" '{cwd: $cwd}' | "$HOOKS_DIR/session-startup.sh" >/dev/null
+  grep -q "old goal" "$VAULT_DIR/stale-project/Sessions/Session - "*.md
 }
 
 @test "no hookSpecificOutput in any path" {

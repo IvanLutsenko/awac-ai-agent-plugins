@@ -557,9 +557,16 @@ describe("updateTaskFrontmatter", () => {
     const original = "# No frontmatter\n\nJust text.";
     await fs.writeFile(filePath, original);
 
-    await updateTaskFrontmatter(filePath, { status: "Done" });
+    expect(await updateTaskFrontmatter(filePath, { status: "Done" })).toBe(false);
     const content = await fs.readFile(filePath, "utf-8");
     expect(content).toBe(original);
+  });
+
+  it("writes a value as it is, $& included", async () => {
+    const filePath = path.join(tmpDir, "task.md");
+    await fs.writeFile(filePath, `---\nstatus: Active\n---\n`);
+    expect(await updateTaskFrontmatter(filePath, { status: "a $& b $' c" })).toBe(true);
+    expect(await fs.readFile(filePath, "utf-8")).toBe("---\nstatus: a $& b $' c\n---\n");
   });
 });
 

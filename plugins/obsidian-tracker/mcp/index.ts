@@ -29,7 +29,7 @@ import { handlers } from "./handlers.js";
 // --- Server ---
 
 const server = new Server(
-  { name: "obsidian-tracker", version: "4.5.9" },
+  { name: "obsidian-tracker", version: "4.5.10" },
   { capabilities: { tools: {} } }
 );
 
@@ -392,7 +392,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "updateProject",
-        description: "Update project description, status, or add context to README",
+        description: "Update project description, status, or add context to README. Fails if status, repository or localPath is given and the project has no dashboard",
         inputSchema: {
           type: "object",
           properties: {

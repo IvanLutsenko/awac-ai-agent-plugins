@@ -244,12 +244,15 @@ Project tracking, task management with kanban boards, bug logging, decision reco
 /track-stop                 # Save session to Obsidian
 ```
 
-**Status:** ✅ Production Ready | **Version:** 4.5.9
+**Status:** ✅ Production Ready | **Version:** 4.5.10
 
-**What's New in 4.5.9:**
-- **Fixed:** `addBug` refuses a title that is already taken. It used to overwrite the old report with its attempted fixes, resolution and status, and report success.
-- **Fixed:** `closeBug` closes the bug you named: the exact title wins, and a part of a title must fit one bug only. It used to close the first file that contained the text. The title a bug was created with now finds it even when the file name lost some characters, and so does a title with "й" or "ё" however the file name stores it. A bug that is not open is refused instead of being reported as closed.
-- **Fixed:** two session summaries of one project within a minute are both kept. The second used to overwrite the first.
+**What's New in 4.5.10:**
+- **Fixed:** the session of a subproject tracked by its short name is saved by the hooks. It used to be looked up only at the top of the vault, so it was never saved.
+- **Fixed:** the startup hook says "saved to vault" only when it is. Otherwise it says that nothing was saved and where the record is.
+- **Fixed:** `updateProject` refuses a status, repository or local path when the project has no dashboard to keep them, and changes nothing. It used to report success. `updateTask` says when the completion date and time spent were not saved.
+- **Fixed:** notes and boards with Windows line endings are read and updated. Properties used to stay unchanged, `linkEntity` added a second block of them, and a board got a second set of columns.
+- **Fixed:** the hook that saves a session does not write outside the vault when the tracked name is `..` or alike.
+- **Fixed:** a bug or decision with ".md" in its title is shown under its full title, so `closeBug` finds it by the title you see.
 
 **Features:**
 - Auto-tracking via hooks (PreCompact, SessionStart, PostToolUse)

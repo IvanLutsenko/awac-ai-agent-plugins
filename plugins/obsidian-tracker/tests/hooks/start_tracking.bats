@@ -59,7 +59,7 @@ teardown() {
 
 @test "output contains tracking started message" {
   result=$("$SCRIPTS_DIR/start-tracking.sh" "proj" "goal")
-  [[ "$result" == *"Tracking started"* ]]
+  [[ "$result" == *"Tracking started"* ]] || return 1
   [[ "$result" == *"proj"* ]]
 }
 

@@ -6,25 +6,12 @@ load helpers
 
 setup() {
   setup_tracking_dir
-  # Mock vault + config
-  VAULT_DIR="$(mktemp -d)"
-  CONFIG_DIR="$HOME/.config/obsidian-tracker"
-  CONFIG_FILE="$CONFIG_DIR/config.json"
-  # Never write the fixture into the real config, even if helpers.bash breaks
-  [[ "$CONFIG_FILE" == "$BATS_TEST_TMPDIR"/* ]] || return 1
-  mkdir -p "$CONFIG_DIR"
-  echo "{\"vaultPath\":\"$VAULT_DIR\",\"initialized\":true}" > "$CONFIG_FILE"
+  setup_vault
 }
 
 teardown() {
   teardown_tracking_dir
-  rm -rf "$VAULT_DIR"
-}
-
-setup_vault_project() {
-  local project="${1:-test-project}"
-  mkdir -p "$VAULT_DIR/$project/Sessions"
-  touch "$VAULT_DIR/$project/Board.md"
+  teardown_vault
 }
 
 @test "no tracking file → empty JSON" {
@@ -83,6 +70,74 @@ setup_vault_project() {
   result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh")
   [ "$result" = "{}" ]
   [ -f "$TRACKING_FILE" ]
+}
+
+@test "subproject by its short name → saved in the subproject" {
+  name='child [1] \b ' # a bracket, a backslash and a space at the end
+  jq -n --arg name "$name" '{project: $name, goal: "fix bugs", actions: [], startedAt: "2026-01-01T00:00:00Z"}' > "$TRACKING_FILE"
+  setup_vault_project "parent/$name"
+  setup_vault_project "_archive/$name"
+  setup_vault_project "other/Sessions/$name"
+  mkdir -p "$VAULT_DIR/notes/$name" # no board, dashboard or README: not a project
+  hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh" >/dev/null
+  grep -q "fix bugs" "$VAULT_DIR/parent/$name/Sessions/Session - "*.md
+  [ ! -f "$TRACKING_FILE" ]
+  [ "$(find "$VAULT_DIR" -name 'Session - *' | wc -l)" -eq 1 ]
+}
+
+@test "names that lead out of the vault → returns {}, nothing written, tracking file stays" {
+  root="$VAULT_DIR"
+  VAULT_DIR="$root/vault"
+  mkdir -p "$VAULT_DIR" "$root/outside"
+  echo "{\"vaultPath\":\"$VAULT_DIR\"}" > "$CONFIG_FILE"
+  for name in . .. / ../outside alpha/../..; do
+    create_tracking_file "$name"
+    result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh")
+    [ "$result" = "{}" ]
+    [ -f "$TRACKING_FILE" ]
+  done
+  VAULT_DIR="$root"
+  [ -z "$(find "$root" -name 'Session*')" ]
+}
+
+@test "vault is missing → returns {}, nothing written, tracking file stays" {
+  echo "{\"vaultPath\":\"$VAULT_DIR/gone\"}" > "$CONFIG_FILE"
+  create_tracking_file "${TEST_DIR#/}"
+  result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh")
+  [ "$result" = "{}" ]
+  [ -f "$TRACKING_FILE" ]
+  [ ! -e "$TEST_DIR/Sessions" ]
+}
+
+@test "a line break in a parent folder does not lead to a folder next to the hook" {
+  create_tracking_file "child"
+  parent="a"$'\n'"b"
+  setup_vault_project "$parent/child"
+  mkdir -p "$TEST_DIR/b/child"
+  touch "$TEST_DIR/b/child/Board.md"
+  (cd "$TEST_DIR" && hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh" >/dev/null)
+  [ ! -e "$TEST_DIR/b/child/Sessions" ]
+  [ -n "$(ls "$VAULT_DIR/$parent/child/Sessions")" ]
+}
+
+@test "tracking file cannot be moved away → nothing is saved, so nothing is saved twice" {
+  create_tracking_file "test-project"
+  setup_vault_project "test-project"
+  chmod 555 "$TRACKING_DIR"
+  result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh")
+  chmod 755 "$TRACKING_DIR"
+  [ "$result" = "{}" ]
+  [ -z "$(find "$VAULT_DIR" -name 'Session - *')" ]
+}
+
+@test "short name fits two subprojects → returns {}, nothing written, tracking file stays" {
+  create_tracking_file "child"
+  setup_vault_project "a/child"
+  setup_vault_project "b/child"
+  result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh")
+  [ "$result" = "{}" ]
+  [ -f "$TRACKING_FILE" ]
+  [ -z "$(find "$VAULT_DIR" -name 'Session - *')" ]
 }
 
 @test "empty project → returns {}" {

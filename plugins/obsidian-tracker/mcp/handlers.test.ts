@@ -167,6 +167,137 @@ describe("updateProject", () => {
     const readme = await fs.readFile(path.join(vault, "alpha", "README.md"), "utf-8");
     expect(readme).toContain("Extra notes");
   });
+
+  describe("without a dashboard to write to", () => {
+    const dashboard = () => path.join(vault, "alpha", "!Project Dashboard.md");
+
+    it.each([
+      ["is missing", () => fs.rm(dashboard())],
+      ["has no properties", () => fs.writeFile(dashboard(), "# alpha\n")],
+    ])("refuses the fields that have no place and changes nothing when it %s", async (_, breakIt) => {
+      await breakIt();
+      const before = await snapshot(vault);
+      await expect(updateProject(vault, {
+        project: "alpha", description: "New", status: "Paused", repository: "r", localPath: "/l", context: "Extra notes",
+      })).rejects.toThrow(/no place for status, repository, localPath/);
+      expect(await snapshot(vault)).toEqual(before);
+    });
+
+    it("saves the description and context in README", async () => {
+      await fs.rm(dashboard());
+      await updateProject(vault, { project: "alpha", description: "New words", context: "Extra notes" });
+      const readme = await fs.readFile(path.join(vault, "alpha", "README.md"), "utf-8");
+      expect(readme).toContain("New words");
+      expect(readme).toContain("Extra notes");
+    });
+
+    it("refuses a description when README has no place for it either", async () => {
+      await fs.rm(dashboard());
+      await fs.rm(path.join(vault, "alpha", "README.md"));
+      await expect(updateProject(vault, { project: "alpha", description: "New" })).rejects.toThrow(/no place for description/);
+    });
+  });
+});
+
+describe("notes with Windows line endings", () => {
+  const toCrlf = async (...file: string[]) => {
+    const p = path.join(vault, ...file);
+    await fs.writeFile(p, (await fs.readFile(p, "utf-8")).replace(/\n/g, "\r\n"));
+    return p;
+  };
+  const expectCrlfOnly = (text: string) => expect(text.replace(/\r\n/g, "")).not.toMatch(/[\r\n]/);
+
+  it("project status is saved and read", async () => {
+    await toCrlf("alpha", "!Project Dashboard.md");
+    await archiveProject(vault, { project: "alpha" });
+    const text = await fs.readFile(path.join(vault, "_archive", "alpha", "!Project Dashboard.md"), "utf-8");
+    expect(text).toContain("\r\nstatus: Archived\r\n");
+    expectCrlfOnly(text);
+    await restoreProject(vault, { project: "alpha" });
+    await updateProject(vault, { project: "alpha", status: "Paused", localPath: "/code/alpha" });
+    expect(parse(await getProject(vault, { name: "alpha" })).frontmatter.status).toBe("Paused");
+  });
+
+  it("a board keeps its cards and columns", async () => {
+    await addTask(vault, { project: "alpha", title: "one" });
+    const board = await toCrlf("alpha", "Board.md");
+    const note = await toCrlf("alpha", "TASK-001 - one.md");
+    await addTask(vault, { project: "alpha", title: "two" });
+    await updateTask(vault, { project: "alpha", taskId: 1, status: "Done", actual: "2h" });
+    const text = await fs.readFile(board, "utf-8");
+    expect(text.match(/^## /gm)).toHaveLength(4);
+    expectCrlfOnly(text);
+    expect(parse(await listTasks(vault, { project: "alpha" })).tasks.map((t: any) => [t.id, t.status])).toEqual([[1, "Done"], [2, "Backlog"]]);
+    expect(await fs.readFile(note, "utf-8")).toMatch(/\r\nactual: 2h\r\ncompleted: [\d-]+\r\n---\r\n/);
+  });
+
+  it("README keeps its line endings", async () => {
+    const readme = await toCrlf("alpha", "README.md");
+    await updateProject(vault, { project: "alpha", description: "New words", context: "Extra\nnotes" });
+    const text = await fs.readFile(readme, "utf-8");
+    expect(text).toContain("\r\nNew words\r\n");
+    expect(text).toContain("\r\nExtra\r\nnotes\r\n");
+    expectCrlfOnly(text);
+  });
+
+  it("bugs, decisions and summaries are read and closed", async () => {
+    await addBug(vault, { project: "alpha", title: "Broken", description: "d" });
+    const bug = await toCrlf("alpha", "BUG - Broken.md");
+    await closeBug(vault, { project: "alpha", title: "Broken", resolution: "fixed it" });
+    const closedBug = await fs.readFile(bug, "utf-8");
+    expect(closedBug).toContain("**Status:** Closed\r\n");
+    expect(closedBug).toContain("## Resolution\r\nfixed it\r\n");
+    expectCrlfOnly(closedBug);
+
+    await addDecision(vault, { project: "alpha", title: "Use X", context: "why", decision: "what", consequences: "then" });
+    const [name] = await fs.readdir(path.join(vault, "alpha", "Decisions"));
+    const decision = await toCrlf("alpha", "Decisions", name);
+    expect(parse(await getDecision(vault, { project: "alpha", id: 1 }))).toMatchObject({ context: "why", decision: "what" });
+    await closeDecision(vault, { project: "alpha", id: 1, reason: "costs $& more" });
+    const closed = await fs.readFile(decision, "utf-8");
+    expect(closed).toContain("## Close Reason\r\ncosts $& more\r\n");
+    expectCrlfOnly(closed);
+
+    const id = parse(await addSessionSummary(vault, { project: "alpha", completed: ["work"], nextSteps: ["rest"] })).sessionId;
+    await toCrlf("alpha", "Sessions", `Summary-${id}.md`);
+    expect(parse(await getResumeContext(vault, { project: "alpha" })).latestSummary).toMatchObject({ completed: ["work"], nextSteps: ["rest"] });
+  });
+
+  it("one pasted Windows line does not change the rest of a note", async () => {
+    const board = path.join(vault, "alpha", "Board.md");
+    await fs.appendFile(board, "\n## Custom\npasted\r\nplain\n");
+    await addTask(vault, { project: "alpha", title: "one" });
+    const text = await fs.readFile(board, "utf-8");
+    expect(text.match(/\r\n/g)).toHaveLength(1);
+    expect(text).toContain("## Custom\npasted\r\nplain\n");
+  });
+
+  it("linkEntity keeps line endings of a note without properties", async () => {
+    await addTask(vault, { project: "alpha", title: "one" });
+    const note = path.join(vault, "alpha", "TASK-001 - one.md");
+    await fs.writeFile(note, "# plain\r\n");
+    await linkEntity(vault, { project: "alpha", entity: "TASK-1", commits: ["abc1234"] });
+    expect(await fs.readFile(note, "utf-8")).toBe('---\r\ncommits: ["abc1234"]\r\n---\r\n# plain\r\n');
+  });
+
+  it("linkEntity adds to the properties, not a second block", async () => {
+    await addTask(vault, { project: "alpha", title: "one" });
+    const note = await toCrlf("alpha", "TASK-001 - one.md");
+    await linkEntity(vault, { project: "alpha", entity: "TASK-1", commits: ["abc1234"] });
+    await linkEntity(vault, { project: "alpha", entity: "TASK-1", commits: ["def5678"] });
+    const text = await fs.readFile(note, "utf-8");
+    expect(text.match(/^commits:.*$/gm)).toEqual(['commits: ["abc1234", "def5678"]']);
+    expect(text.startsWith("---\r\npriority:")).toBe(true);
+    expectCrlfOnly(text);
+  });
+});
+
+it("updateTask does not report the time spent as saved when the note has no properties", async () => {
+  await addTask(vault, { project: "alpha", title: "one" });
+  await fs.writeFile(path.join(vault, "alpha", "TASK-001 - one.md"), "# plain\n");
+  const result = parse(await updateTask(vault, { project: "alpha", taskId: 1, status: "Done", actual: "2h" }));
+  expect(result.actual).toBeNull();
+  expect(result.message).toMatch(/not saved/);
 });
 
 describe("archive / restore / delete", () => {
@@ -442,7 +573,9 @@ describe("bugs", () => {
 
   it("closeBug reads the whole file name, .md inside it included", async () => {
     await addBug(vault, { project: "alpha", title: "README.md typo", description: "d" });
-    await closeBug(vault, { project: "alpha", title: "README.md typo" });
+    const [shown] = parse(await getProject(vault, { name: "alpha" })).bugs;
+    expect(shown.title).toBe("README.md typo");
+    await closeBug(vault, { project: "alpha", title: shown.title });
     expect(await isClosed("README.md typo")).toBe(true);
   });
 

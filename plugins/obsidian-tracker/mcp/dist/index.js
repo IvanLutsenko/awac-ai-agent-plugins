@@ -12,7 +12,7 @@ import fs from "fs/promises";
 import { CONFIG_FILE, loadConfig, saveConfig, getVaultPath, validateVaultPath, requireVault, } from "./helpers.js";
 import { handlers } from "./handlers.js";
 // --- Server ---
-const server = new Server({ name: "obsidian-tracker", version: "4.5.9" }, { capabilities: { tools: {} } });
+const server = new Server({ name: "obsidian-tracker", version: "4.5.10" }, { capabilities: { tools: {} } });
 server.setRequestHandler(ListToolsRequestSchema, async () => {
     return {
         tools: [
@@ -372,7 +372,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             {
                 name: "updateProject",
-                description: "Update project description, status, or add context to README",
+                description: "Update project description, status, or add context to README. Fails if status, repository or localPath is given and the project has no dashboard",
                 inputSchema: {
                     type: "object",
                     properties: {
