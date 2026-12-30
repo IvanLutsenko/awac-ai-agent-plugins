@@ -312,8 +312,8 @@ MCP is also used for **project/app discovery** (`firebase_get_environment`, `fir
 ## Changelog
 
 ### 4.5.0
-- **Fixed:** `validate-report.py` passed bad reports. A report without Root cause now fails, and so do `Assignee: TBD (git blame was not run)` and empty Before/After blocks. A TBD with a reason goes to `needs_review`. A missing Prevention point is now counted.
-- **Fixed:** the validator failed good reports: with `output_format: detailed_only` or `jira_only`, and with a crash title that contains a section word (`BasicAuthInterceptor`).
+- **Fixed:** `validate-report.py` passed bad reports. A report without Root cause now fails, and so do an assignee who is not named (`TBD (git blame was not run)`, `Could not determine`, an empty `**Assignee**:` in the brief) and Before/After without code. A TBD with a reason goes to `needs_review`. A missing Prevention point is now counted.
+- **Fixed:** the validator failed good reports: with `output_format: detailed_only` or `jira_only`, with a crash title that contains a section word (`BasicAuthInterceptor`), with a section whose text stands under its own subheading (`### Root cause` or `**Root cause**:`, then `**Technical explanation:**`), and with the template's own heading `**Context & Prevention** (MANDATORY …):`.
 - **Added:** `--format both|detailed_only|jira_only` in `validate-report.py`; the commands pass `output_format` from the config.
 - **Changed:** `/install-permissions` and `allowed-tools` list the exact calls the plugin makes. The old masks also allowed `git log --output=<file>`, `git branch -D`, `git fetch --upload-pack=<command>` and any `python3`, `curl` or `firebase` command. If you ran `/install-permissions` before, run it again: it lists the old masks so you can remove them.
 - **Fixed:** the agents were told to run `git blame <ref> -- <file> -L X,Y`, which git rejects. `-L` now comes first.

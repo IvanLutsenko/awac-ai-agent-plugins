@@ -6,9 +6,9 @@ Version: 0.3.1
 
 ## What's New in 0.3.1
 
-- Asks about pushes it used to miss: `git push>log`, `git -C $(…) push`, `git -c user.name="A B" push`, `git subtree push`, `gh repo create --push`, `gh pr new`, `codex --yolo`.
-- The dialog warns about a push that deletes branches and reads every push of the line, not only the first. `gh pr create -f` is no longer a force push, and `feature/main-screen` no longer a protected branch.
-- The guard below changed, update yours. The old snippet called a `deny` function it never defined, exited with 127 and let every push through.
+- Asks about pushes it used to miss: `git push>log`, `git -C $(…) push`, option values with spaces or escaped quotes (`git -c user.name="A B" push`), `git --config-env … push`, `git subtree push`, `gh repo create --push`, `gh pr new`, `codex --yolo`, and `glab mr create --push` or `claude --dangerously-…` after a description or a prompt of several lines.
+- The dialog warns about a push that deletes branches and reads every push of the line, not only the first. `gh pr create -f` is no longer a force push, and `feature/main-screen` no longer a protected branch. It reads `--git-dir`, and with a `cd` before the push it warns that the repository and the branch may be others: it does not follow the `cd` and shows the session's own. When the mod cannot tell where the push runs (`git -C $(…)`), the dialog says so instead of "no upstream".
+- The guard below changed, update yours. The old snippet called a `deny` function it never defined, exited with 127 and let every push through. If yours sets `pipefail`, mind the comment above its `grep`: a push at the start of a very long command got past.
 
 ## What's New in 0.3.0
 
@@ -42,7 +42,7 @@ Version: 0.3.1
 
 ## What it asks about
 
-- Any Bash command where `git`, then its global options (`-C <path>`, `-c <k=v>`, `--git-dir=…`, `--no-pager`), then `push` stand in a row. It catches `bash -c "git push"`, `( git push )`, `/usr/bin/git push`, `env git push`, option values with spaces in quotes, `$(…)` or backticks (`-C "$(pwd)"`, `-c user.name="A B"`), a push on the second line, after a backslash-newline or right before a redirect (`git push>log`), `git subtree push`, and a git alias set inline with `-c alias.…`. The word `push` in a path, a `grep` pattern or a commit message does not count.
+- Any Bash command where `git`, then its global options (`-C <path>`, `-c <k=v>`, `--git-dir=…`, `--no-pager`), then `push` stand in a row. It catches `bash -c "git push"`, `( git push )`, `/usr/bin/git push`, `env git push`, option values with spaces or escaped quotes in quotes, `$(…)` or backticks (`-C "$(pwd)"`, `-c user.name="A B"`), the same escaped inside `bash -c "…"` (`\"`, `\$(…)`), a push on the second line, after a backslash-newline or right before a redirect (`git push>log`), `git subtree push`, and a git alias set inline with `-c alias.…` or `--config-env alias.…`. The word `push` in a path, a `grep` pattern or a commit message does not count.
 - `glab … --push`, `gh pr create` and `gh repo create … --push` (`new` is the same command), which push on their own.
 - `claude`, `codex` or `pi` started with their guards off (`--safe-mode`, `--bare`, `--yolo`, `--dangerously-…`).
 - A command over 2000 characters is refused outright: the dialog shows every command whole, so nothing can hide past its end.
@@ -55,19 +55,27 @@ Alone, the mod refuses every push the person did not confirm. It is not a wall, 
 IN=$(cat)
 CMD=$(printf '%s' "$IN" | jq -r '.tool_input.command // empty') || { echo 'push guard: jq could not read the command.' >&2; exit 2; }
 # Same rule as GIT_PUSH in hooks/register.ts; keep the two in step.
-# VAL: an option's value, one shell word; OPT: options before the subcommand.
+# VAL: an option's value, one shell word; opts: options before the subcommand, the listed ones take a value.
 read -r VAL <<'RE'
-(\$?"[^"]*"|\$?'[^']*'|`[^`]*`|\$\(([^()]|\([^()]*\))*\)|\\.|[^[:space:]"'`\\$]|\$[^[:space:]"'`\\(])+
+(\$?"(\\.|[^"\\])*"|\$'(\\.|[^'\\])*'|'[^']*'|`[^`]*`|\$\(([^()]|\([^()]*\))*\)|\\.|[^[:space:]"'`\\$;&|<>()]|\$[^[:space:]"'`\\;&|<>()])+
 RE
-OPT="([[:space:]]+(-C|-c|-P|--prefix|--git-dir|--work-tree|--namespace)[[:space:]]+$VAL|[[:space:]]+-[[:alnum:]_-]+(=($VAL)?)?)*"
+opts() { printf '([[:space:]]+(%s)[[:space:]]+%s|[[:space:]]+-(%s)?)*' "$1" "$VAL" "$VAL"; }
+GLOBAL=$(opts '-C|-c|--git-dir|--work-tree|--namespace|--config-env|--attr-source')
+SUBTREE=$(opts '-P|--prefix|-b|--branch|-m|--message|--annotate|--onto')
 read -r END <<'RE'
 ["']?push([[:space:];&|)"'<>`]|$)
 RE
-read -r OTHER <<'RE'
-(^|[^[:alnum:]_.-])git[[:space:]]([^;&|]*[[:space:]])?-c[[:space:]]*["']?alias\.|(^|[^[:alnum:]_.-])gh[[:space:]]+repo[[:space:]]+(create|new)[[:space:]]([^;&|]*[[:space:]])?["']?--push([^[:alnum:]_-]|$)
+read -r ALIAS <<'RE'
+(-c[[:space:]]+|--config-env[[:space:]=]+)["']?alias\.
 RE
-PUSH_RE="(^|[^[:alnum:]_.-])git$OPT[[:space:]]+(subtree$OPT[[:space:]]+)?$END|$OTHER"
-if printf '%s\n' "$CMD" | awk '{ if (sub(/\\$/, "")) printf "%s ", $0; else print }' | grep -qE "$PUSH_RE"; then
+read -r GH <<'RE'
+(^|[^[:alnum:]_.-])gh[[:space:]]+repo[[:space:]]+(create|new)[[:space:]](.*[[:space:]"'])?--push([^[:alnum:]_-]|$)
+RE
+PUSH_RE="(^|[^[:alnum:]_.-])git$GLOBAL[[:space:]]+((subtree$SUBTREE[[:space:]]+)?$END|$ALIAS)|$GH"
+# sed gives each line twice, the second time without the \ of bash -c "git -C \"/a b\" push", \$(…) and \`…\`.
+# Not a pipe into grep -q: it stops at the first match, and under pipefail a long command would pass.
+grep -qE "$PUSH_RE" <<<"$(printf '%s\n' "$CMD" | awk '{ if (sub(/\\$/, "")) printf "%s ", $0; else print }' | sed 'p;s/\\\(["$`]\)/\1/g')"
+if [ $? -ne 1 ]; then # 1: no push here; 0: a push; 2: grep could not tell
   # The mod's mark for this very call: used once.
   ID=$(printf '%s' "$IN" | jq -r '.tool_use_id // empty')
   case "$ID" in *[!A-Za-z0-9_-]*|'') ;; *) rm "$HOME/.claude/push-gate/$ID" 2>/dev/null && exit 0 ;; esac
