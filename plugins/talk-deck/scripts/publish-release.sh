@@ -27,17 +27,26 @@ site="$(td_site_repo)"
 slug="${slug:-$(basename "$deck")}"
 [[ "$slug" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "talk-deck: bad slug '$slug'" >&2; exit 1; }
 target="$site/res/$slug"
-# rsync --delete over the deck or a folder above it would wipe the source. -ef sees through symlinks and letter case.
 deck_real="$(cd "$deck" && pwd -P)" || exit 1
-dir="$deck_real"
-while :; do
-  [[ "$dir" -ef "$target" ]] && { echo "talk-deck: $deck is inside the site copy $target; publish it without publish-release.sh" >&2; exit 1; }
-  [[ "$dir" == / ]] && break
-  dir="$(dirname "$dir")"
-done
-# The mark is the inode of the deck folder: it survives a move or another letter case in the path,
-# and the public manifest says nothing about where the deck lives.
-mark="$(ls -di "$deck_real" | awk '{print $1}')"
+target_real="$(cd "$target" 2>/dev/null && pwd -P)"
+# is_within <real path> <folder>: -ef sees through symlinks and letter case.
+is_within() {
+  local dir="$1"
+  while [[ -n "$dir" ]]; do
+    [[ "$dir" -ef "$2" ]] && return 0
+    [[ "$dir" == / ]] && return 1
+    dir="$(dirname "$dir")"
+  done
+  return 1
+}
+# rsync --delete would wipe the source when one of the two folders holds the other.
+if is_within "$deck_real" "$target" || is_within "$target_real" "$deck_real"; then
+  echo "talk-deck: the deck $deck and the site copy $target are one inside the other; publish it without publish-release.sh" >&2
+  exit 1
+fi
+# The mark is the inode and the creation time of the deck folder: it survives a move or another letter
+# case in the path, and the public manifest says nothing about where the deck lives. GNU stat, then BSD.
+mark="$(stat -c '%i-%W' "$deck_real" 2>/dev/null || stat -f '%i-%B' "$deck_real")"
 [[ -n "$mark" ]] || { echo "talk-deck: cannot read the inode of $deck_real" >&2; exit 1; }
 if (( ! replace )) && [[ -n "$(ls -A "$target" 2>/dev/null)" ]] && ! grep -q "\"deck\": \"$mark\"" "$target/manifest.json" 2>/dev/null; then
   { echo "talk-deck: $target is not a copy this deck released, publishing would delete what is there:"

@@ -6,7 +6,7 @@ Version: 0.7.0
 
 ## What's New in 0.7.0
 
-- `/deck-publish` no longer wipes a site folder that is not a copy of the deck. It used to sync with `--delete` over any `<site>/res/<slug>`, so `--slug images` erased the site's pictures, a second deck from a folder of the same name replaced the first, and a deck inside the target, or the same folder in another letter case, lost its source. Now a non-empty folder is overwritten only when this deck released it before: the release leaves a mark in its `manifest.json`, the inode of the deck folder, so moving the deck does not matter.
+- `/deck-publish` no longer wipes a site folder that is not a copy of the deck. It used to sync with `--delete` over any `<site>/res/<slug>`, so `--slug images` erased the site's pictures, a second deck from a folder of the same name replaced the first, and a deck inside the target, or the same folder in another letter case, lost its source. Now a non-empty folder is overwritten only when this deck released it before: the release leaves a mark in its `manifest.json`, the inode and creation time of the deck folder, so moving the deck does not matter.
 - `--replace` takes over a folder without the mark. Decks published before 0.7.0 need it once, and so does a deck cloned or restored into a new folder.
 - The card cover is rendered in a temporary folder, so a `cover.png` that belongs to the deck stays.
 - Settings: a comment after a value (`lang: ru  # deck language`, as in the example below) is no longer read as part of the value.

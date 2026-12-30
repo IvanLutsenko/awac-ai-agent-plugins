@@ -183,11 +183,16 @@ mkdir -p "$HOME/site/res/images"; echo logo > "$HOME/site/res/images/logo.png"
 publish "$tmp/rh" --slug images >/dev/null 2>&1
 check "a foreign site folder survives" "$? $(cat "$HOME/site/res/images/logo.png")" "1 logo"
 mkdir -p "$tmp/other/rh"; cp "$tmp/rh/index.html" "$tmp/rh/deck-theme.css" "$tmp/other/rh/"
-publish "$tmp/rh" >/dev/null; before="$(cat "$HOME/site/res/rh/"*.*)"; publish "$tmp/other/rh" >/dev/null 2>&1
+publish "$tmp/rh" >/dev/null; cp -R "$HOME/site/res/rh" "$tmp/before"; publish "$tmp/other/rh" >/dev/null 2>&1
 check "another deck with the same folder name is refused" "$?" "1"
-check "the refused deck changed nothing" "$(cat "$HOME/site/res/rh/"*.*)" "$before"
+check "the refused deck changed nothing" "$(diff -r "$tmp/before" "$HOME/site/res/rh" 2>&1)" ""
 publish "$tmp/rh" >/dev/null 2>&1
 check "the first deck still publishes over its own copy" "$?" "0"
+# Another volume may give a deck the same inode number: a mark with another creation time is not ours.
+m="$HOME/site/res/rh/manifest.json"; cp "$m" "$tmp/m"
+sed 's/\("deck": "[0-9]*\)-[^"]*"/\1-1"/' "$tmp/m" > "$m"; publish "$tmp/rh" >/dev/null 2>&1
+check "the same inode number alone is not enough" "$?" "1"
+cp "$tmp/m" "$m"
 mv "$tmp/rh" "$tmp/moved"; publish "$tmp/moved" --slug rh >/dev/null 2>&1
 check "a moved deck keeps its copy" "$?" "0"
 mv "$tmp/moved" "$tmp/rh"
@@ -195,6 +200,10 @@ if [[ -d "$tmp/RH" ]]; then
   publish "$tmp/RH" --slug rh >/dev/null 2>&1; check "the deck's path in another case is the same deck" "$?" "0"
 fi
 for flag in "" --replace; do
+  mkdir -p "$tmp/rh/media"; echo raw > "$tmp/rh/media/orig.psd"; ln -sfn "$tmp/rh/media" "$HOME/site/res/linked"
+  publish "$tmp/rh" --slug linked $flag >/dev/null 2>&1
+  check "a target inside the deck is refused ${flag:-without flags}" "$? $(cat "$tmp/rh/media/orig.psd" 2>/dev/null)" "1 raw"
+  rm -r "$tmp/rh/media"
   mkdir -p "$HOME/site/res/nest/a/b"; cp "$tmp/rh/index.html" "$tmp/rh/deck-theme.css" "$HOME/site/res/nest/a/b/"
   publish "$HOME/site/res/nest/a/b" --slug nest $flag >/dev/null 2>&1
   check "a deck inside the target is refused ${flag:-without flags}" "$? $([[ -f "$HOME/site/res/nest/a/b/deck-theme.css" ]] && echo kept)" "1 kept"
