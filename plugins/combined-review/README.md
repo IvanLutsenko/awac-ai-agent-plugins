@@ -460,6 +460,12 @@ Something missing or wrong in a release? Open an [issue](https://github.com/Ivan
 
 ### 1.31.0
 
+- A thread's marker names the revision its review read, and people other than you can edit your comment.
+  `/rereview` and `/review-sweep` take that revision only when it is the one the forge recorded for the
+  thread: a marker rewritten to a later head counts for nothing; with nothing else on record, the PR/MR
+  gets a full review. Not caught: an edit that makes a thread claim a complete review of the revision it
+  was written on (`full=0` rewritten to `full=1`, `rev` and `full` deleted, a marker appended to a comment
+  typed by hand).
 - `/rereview` no longer takes code nobody read for reviewed. The revision it diffs from is your approval or
   a complete review recorded in the hidden marker of its threads (`rev`, `full`), picked by
   `review-sweep.py baseline`. Before, one comment typed on a later push, or a thread of a review an agent

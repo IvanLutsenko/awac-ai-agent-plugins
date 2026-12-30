@@ -153,10 +153,17 @@ def baselines(threads, approvals):
     Counted: a thread whose marker says the review that posted it was complete (`full=1`, up to `rev`), and
     an approval. Not counted: a comment typed by hand, request changes, a review an agent dropped out of -
     each can sit on a revision nobody read through. Only when nothing counts: threads marked before the
-    marker carried `rev` (plugin < 1.31)."""
+    marker carried `rev` (plugin < 1.31).
+
+    The marker is text, and on both forges people other than you can edit your comment. So `rev` counts only
+    when it names the revision the forge itself recorded for the thread, and that record is what is returned:
+    a marker rewritten to a later head counts for nothing. Not covered: an edit that makes a thread claim a
+    complete review of the revision it was written on - `full=0` rewritten to `full=1`, `rev` and `full`
+    deleted (the thread then reads as one from before 1.31), a marker appended to a comment typed by hand."""
     marked = [(at, parse_marker(body), sha) for at, body, sha in threads]
     marked = [(at, m, sha) for at, m, sha in marked if m is not None]
-    found = ([(at, m["rev"], "a full review") for at, m, _ in marked if m.get("full") == "1" and "rev" in m]
+    found = ([(at, sha, "a full review") for at, m, sha in marked
+              if m.get("full") == "1" and "rev" in m and sha and sha.startswith(m["rev"])]
              + [(at, sha, "your approval") for at, sha in approvals]
              or [(at, sha, UNKNOWN) for at, m, sha in marked if "rev" not in m and sha])
     return [(sha, why) for _, sha, why in sorted(found, key=lambda c: ts(c[0]), reverse=True)]
