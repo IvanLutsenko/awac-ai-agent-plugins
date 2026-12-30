@@ -5,6 +5,10 @@
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
+import { execFile } from "child_process";
+import { createHash, randomUUID } from "crypto";
+import { promisify } from "util";
+const execFileAsync = promisify(execFile);
 export const BOARD_COLUMNS = ["Backlog", "In Progress", "Review", "Done"];
 export const CONFIG_DIR = path.join(os.homedir(), ".config", "obsidian-tracker");
 export const CONFIG_FILE = path.join(CONFIG_DIR, "config.json");
@@ -60,6 +64,59 @@ export function sanitizeTitle(title, maxLength = 180) {
         .slice(0, maxLength)
         .trim();
     return cleaned || "untitled";
+}
+// --- File helpers ---
+/** Content of a file, or null if there is none. Any other error propagates: unreadable is not empty. */
+export async function readIfExists(filePath) {
+    try {
+        return await fs.readFile(filePath, "utf-8");
+    }
+    catch (err) {
+        if (err?.code === "ENOENT")
+            return null;
+        throw err;
+    }
+}
+async function readdirIfExists(dir) {
+    try {
+        return await fs.readdir(dir);
+    }
+    catch (err) {
+        if (err?.code === "ENOENT")
+            return [];
+        throw err;
+    }
+}
+/**
+ * Replace a note in one step: readers see the old text or the new one, never half of it.
+ * The temporary file sits next to the note (rename is atomic only within one filesystem);
+ * the leading dot hides it from Obsidian.
+ * shortcut: the new file keeps the mode, but not Finder tags, access lists or the creation date;
+ * copy them from the old file if someone starts to use them on notes.
+ */
+export async function writeFileAtomic(filePath, content) {
+    let target;
+    try {
+        target = await fs.realpath(filePath); // write through a symlink, do not replace it
+    }
+    catch (err) {
+        if (err?.code !== "ENOENT")
+            throw err;
+        // Nothing to replace. "wx" also refuses a symlink whose target is missing (unmounted disk).
+        return fs.writeFile(filePath, content, { flag: "wx" });
+    }
+    await fs.access(target, fs.constants.W_OK); // rename would replace a read-only note
+    const { mode } = await fs.stat(target);
+    const tmp = path.join(path.dirname(target), `.obsidian-tracker-${randomUUID()}.tmp`);
+    try {
+        await fs.writeFile(tmp, content, { flag: "wx", mode });
+        await fs.chmod(tmp, mode); // the mode above is cut by umask
+        await fs.rename(tmp, target);
+    }
+    catch (err) {
+        await fs.rm(tmp, { force: true });
+        throw err;
+    }
 }
 // --- Markdown helpers ---
 export async function parseMarkdown(filePath) {
@@ -134,16 +191,7 @@ ${opts.nextSteps || "TBD"}
 }
 // --- Board (kanban) helpers ---
 export async function parseBoard(boardPath) {
-    const columns = new Map();
-    for (const col of BOARD_COLUMNS)
-        columns.set(col, []);
-    try {
-        const content = await fs.readFile(boardPath, "utf-8");
-        return parseBoardContent(content);
-    }
-    catch {
-        return columns;
-    }
+    return parseBoardContent((await readIfExists(boardPath)) ?? "");
 }
 /**
  * Parse board content from raw string (no file I/O).
@@ -169,12 +217,8 @@ export function parseBoardContent(content) {
     return columns;
 }
 export async function writeBoard(boardPath, columns) {
-    let original = "";
-    try {
-        original = await fs.readFile(boardPath, "utf-8");
-    }
-    catch { }
-    await fs.writeFile(boardPath, renderBoardContent(original, columns));
+    const original = (await readIfExists(boardPath)) ?? "";
+    await writeFileAtomic(boardPath, renderBoardContent(original, columns));
 }
 /**
  * Re-render known kanban columns into an existing board, preserving everything
@@ -243,18 +287,148 @@ export function renderBoard(columns) {
     return content;
 }
 // --- Concurrency ---
-const projectLocks = new Map();
+const vaultLocks = new Map();
+/** Operations take milliseconds; this is for a queue of many sessions or a slow disk. */
+const LOCK_WAIT_MS = 30_000;
 /**
- * Serialize id-allocation + file creation per project within this process.
- * ponytail: cross-process races (two MCP servers on one vault) are only
- * guarded by the wx write flag — same id with different titles can still
- * collide there; add file-based locking if that ever becomes real.
+ * Lock file of a vault. It lives outside the vault, where Obsidian and sync tools would see it.
+ * Keyed by the real path: on macOS "Vault" and "vault" are one folder.
  */
-export async function withProjectLock(key, fn) {
-    const prev = projectLocks.get(key) ?? Promise.resolve();
-    const next = prev.then(fn, fn);
-    projectLocks.set(key, next.then(() => undefined, () => undefined));
+export async function vaultLockPath(vaultPath) {
+    return path.join(CONFIG_DIR, "locks", `${shortHash(await fs.realpath(vaultPath))}.lock`);
+}
+function shortHash(text) {
+    return createHash("sha256").update(text).digest("hex").slice(0, 32);
+}
+/**
+ * Run fn as the only writer of a vault among all MCP servers on this machine.
+ * Every tool that writes goes through here. Not reentrant: fn must not call it again.
+ * One lock for the vault, not one per project: a move touches two places, and moving a project
+ * takes its subprojects along. Calls take milliseconds, so waiting costs little.
+ * shortcut: only this server takes the lock — edits by hand in Obsidian, other programs and
+ * hooks/session-clear.sh (it only appends) do not; revisit if their edits start to get lost.
+ */
+export async function withVaultLock(vaultPath, fn, waitMs = LOCK_WAIT_MS) {
+    const lockPath = await vaultLockPath(vaultPath);
+    const run = async () => {
+        const token = await acquireLock(lockPath, waitMs);
+        try {
+            return await fn();
+        }
+        finally {
+            await releaseLock(lockPath, token);
+        }
+    };
+    // Calls of this process queue in memory; only the first one competes for the file.
+    // shortcut: each waits its own time, so with a hung holder n calls fail one after another;
+    // give them a common limit if that ever happens.
+    const prev = vaultLocks.get(lockPath) ?? Promise.resolve();
+    const next = prev.then(run, run);
+    vaultLocks.set(lockPath, next.then(() => undefined, () => undefined));
     return next;
+}
+async function acquireLock(lockPath, waitMs) {
+    await fs.mkdir(path.dirname(lockPath), { recursive: true });
+    const token = newToken();
+    // Pauses are added up instead of reading the clock: a Mac asleep has not waited
+    for (let waited = 0, last = false;;) {
+        if (await createExclusive(lockPath, token))
+            return token;
+        if (last) {
+            throw new Error(`The vault is locked by another obsidian-tracker process, nothing was changed. Lock file: ${lockPath}`);
+        }
+        last = waited > waitMs;
+        await removeIfAbandoned(lockPath, last);
+        const pause = 10 + Math.random() * 20;
+        await new Promise(resolve => setTimeout(resolve, pause));
+        waited += pause;
+    }
+}
+async function releaseLock(lockPath, token) {
+    try {
+        // Not ours only if someone deleted the file by hand and another process locked the vault since
+        if ((await readIfExists(lockPath)) === token)
+            await fs.rm(lockPath, { force: true });
+    }
+    catch (err) {
+        // The work is done; failing the call would make the caller repeat it. Freed when this process ends.
+        console.error(`obsidian-tracker: cannot release ${lockPath}:`, err);
+    }
+}
+/** Content of a lock file: who holds it, and a mark that no other lock ever has. */
+function newToken() {
+    return `${process.pid}\n${randomUUID()}`;
+}
+/** Create a file that must not exist. It appears with its content at once, never empty. */
+async function createExclusive(filePath, content) {
+    const tmp = `${filePath}.${randomUUID()}.tmp`;
+    try {
+        await fs.writeFile(tmp, content);
+        await fs.link(tmp, filePath);
+        return true;
+    }
+    catch (err) {
+        if (err?.code === "EEXIST")
+            return false;
+        throw err;
+    }
+    finally {
+        await fs.rm(tmp, { force: true });
+    }
+}
+/**
+ * A lock is abandoned when its process is gone. Age alone proves nothing: a Mac that slept
+ * in the middle of a call makes every lock look old, and its holder goes on after the wake-up.
+ */
+async function removeIfAbandoned(lockPath, checkPidReuse) {
+    const held = await readIfExists(lockPath);
+    if (held === null)
+        return;
+    const pid = parseInt(held, 10); // NaN: the content was lost in a power failure
+    if (pid > 0 && isRunning(pid) && !(checkPidReuse && (await startedAfterLock(pid, lockPath))))
+        return;
+    await removeLock(lockPath, held, checkPidReuse);
+}
+function isRunning(pid) {
+    try {
+        process.kill(pid, 0);
+        return true;
+    }
+    catch (err) {
+        return err?.code !== "ESRCH";
+    }
+}
+/** After a restart the pid of a dead holder can belong to another program. */
+async function startedAfterLock(pid, lockPath) {
+    try {
+        const { mtimeMs } = await fs.stat(lockPath);
+        const { stdout } = await execFileAsync("ps", ["-o", "lstart=", "-p", String(pid)], { env: { ...process.env, LC_ALL: "C" } });
+        return Date.parse(stdout.trim()) > mtimeMs + 2000; // ps gives whole seconds
+    }
+    catch {
+        return false; // unknown: the caller reports the vault as locked and names the file
+    }
+}
+/** Only one process at a time may remove a lock with this content. */
+export function takeoverGuard(lockPath, held) {
+    return `${lockPath}.${shortHash(held)}`;
+}
+/**
+ * Remove a lock whose content was seen as abandoned. Two waiters can see the same one, and the
+ * slower must not remove the lock that the faster has taken since. So the content is compared
+ * again under a guard file. The guard is a lock too: left by a dead process, it goes the same way.
+ */
+export async function removeLock(lockPath, held, checkPidReuse = false) {
+    const guard = takeoverGuard(lockPath, held);
+    if (!(await createExclusive(guard, newToken())))
+        return removeIfAbandoned(guard, checkPidReuse);
+    try {
+        if ((await readIfExists(lockPath)) === held)
+            await fs.rm(lockPath, { force: true });
+    }
+    finally {
+        await fs.rm(guard, { force: true });
+    }
 }
 /** Task ids are zero-padded to 3 digits in filenames/links (like DEC-NNN). */
 export function formatTaskId(id) {
@@ -269,31 +443,18 @@ export function taskLinkRegex(id) {
     return new RegExp(`\\[\\[TASK-0*${id}\\s*-`);
 }
 export async function getNextTaskId(projectPath) {
-    try {
-        const files = await fs.readdir(projectPath);
-        const ids = files
-            .map(f => f.match(/^TASK-(\d+)/))
-            .filter((m) => m !== null)
-            .map(m => parseInt(m[1], 10));
-        return ids.length > 0 ? Math.max(...ids) + 1 : 1;
-    }
-    catch {
-        return 1;
-    }
+    const ids = (await readdirIfExists(projectPath))
+        .map(f => f.match(/^TASK-(\d+)/))
+        .filter((m) => m !== null)
+        .map(m => parseInt(m[1], 10));
+    return ids.length > 0 ? Math.max(...ids) + 1 : 1;
 }
 export async function getNextDecisionId(projectPath) {
-    const decisionsPath = path.join(projectPath, "Decisions");
-    try {
-        const files = await fs.readdir(decisionsPath);
-        const ids = files
-            .map(f => f.match(/^DEC-(\d+)/))
-            .filter((m) => m !== null)
-            .map(m => parseInt(m[1], 10));
-        return ids.length > 0 ? Math.max(...ids) + 1 : 1;
-    }
-    catch {
-        return 1;
-    }
+    const ids = (await readdirIfExists(path.join(projectPath, "Decisions")))
+        .map(f => f.match(/^DEC-(\d+)/))
+        .filter((m) => m !== null)
+        .map(m => parseInt(m[1], 10));
+    return ids.length > 0 ? Math.max(...ids) + 1 : 1;
 }
 export async function updateTaskFrontmatter(taskPath, updates) {
     let content = await fs.readFile(taskPath, "utf-8");
@@ -310,7 +471,7 @@ export async function updateTaskFrontmatter(taskPath, updates) {
             }
         }
         content = `---\n${fm}\n---` + content.slice(fmMatch[0].length);
-        await fs.writeFile(taskPath, content);
+        await writeFileAtomic(taskPath, content);
     }
 }
 /**

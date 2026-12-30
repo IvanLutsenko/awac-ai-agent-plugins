@@ -47,13 +47,28 @@ async function exists(p: string): Promise<boolean> {
   }
 }
 
+/** Every file under dir with its content — to prove that a refused call changed nothing. */
+async function snapshot(dir: string): Promise<Record<string, string>> {
+  const files: Record<string, string> = {};
+  for (const entry of await fs.readdir(dir, { withFileTypes: true, recursive: true })) {
+    const p = path.join(entry.parentPath, entry.name);
+    files[path.relative(dir, p)] = entry.isDirectory() ? "<dir>" : await fs.readFile(p, "utf-8");
+  }
+  return files;
+}
+
+// The vault sits inside a directory of its own, so an escape from it hits test files only.
+let sandbox: string;
+
 beforeEach(async () => {
-  vault = await fs.mkdtemp(path.join(os.tmpdir(), "handlers-vault-"));
+  sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "handlers-vault-"));
+  vault = path.join(sandbox, "vault");
+  await fs.mkdir(vault);
   await createProject(vault, { name: "alpha", description: "Test project" });
 });
 
 afterEach(async () => {
-  await fs.rm(vault, { recursive: true, force: true });
+  await fs.rm(sandbox, { recursive: true, force: true });
 });
 
 // --- Projects ---
@@ -106,8 +121,41 @@ describe("createProject / listProjects / getProject", () => {
     expect(res.tasks.backlog).toBe(1);
   });
 
+  it("createProject refuses to overwrite an existing project", async () => {
+    await addTask(vault, { project: "alpha", title: "Keep me" });
+    const before = await snapshot(sandbox);
+    await expect(createProject(vault, { name: "alpha", description: "new" })).rejects.toThrow(/already exists/);
+    expect(await snapshot(sandbox)).toEqual(before);
+  });
+
+  it.each(["!Project Dashboard.md", "README.md", "Board.md"])(
+    "createProject refuses a folder that already has %s",
+    async (file) => {
+      await fs.mkdir(path.join(vault, "beta"));
+      await fs.writeFile(path.join(vault, "beta", file), "mine");
+      const before = await snapshot(sandbox);
+      await expect(createProject(vault, { name: "beta", description: "x" })).rejects.toThrow(/already exists/);
+      expect(await snapshot(sandbox)).toEqual(before);
+    },
+  );
+
+  it("createProject accepts a folder without project files", async () => {
+    await fs.mkdir(path.join(vault, "beta"));
+    await fs.writeFile(path.join(vault, "beta", "notes.md"), "mine");
+    await createProject(vault, { name: "beta", description: "x" });
+    expect(await fs.readFile(path.join(vault, "beta", "notes.md"), "utf-8")).toBe("mine");
+    expect(await exists(path.join(vault, "beta", "Board.md"))).toBe(true);
+  });
+
+  it("createProject refuses the same name in another case where the filesystem ignores case", async (ctx) => {
+    if (!(await exists(path.join(vault, "ALPHA")))) ctx.skip();
+    const before = await snapshot(sandbox);
+    await expect(createProject(vault, { name: "Alpha", description: "new" })).rejects.toThrow(/already exists/);
+    expect(await snapshot(sandbox)).toEqual(before);
+  });
+
   it("rejects project names escaping the vault", async () => {
-    await expect(addTask(vault, { project: "../../etc", title: "x" })).rejects.toThrow(/escapes the vault|not found/);
+    await expect(addTask(vault, { project: "../../etc", title: "x" })).rejects.toThrow(/outside/);
   });
 });
 
@@ -130,7 +178,22 @@ describe("archive / restore / delete", () => {
     expect(dashboard).toContain("status: Archived");
   });
 
-  it("restoreProject moves it back", async () => {
+  it("restoreProject moves it back and marks status", async () => {
+    await archiveProject(vault, { project: "alpha" });
+    await restoreProject(vault, { project: "alpha" });
+    expect(await exists(path.join(vault, "alpha", "Board.md"))).toBe(true);
+    const dashboard = await fs.readFile(path.join(vault, "alpha", "!Project Dashboard.md"), "utf-8");
+    expect(dashboard).toContain("status: Active");
+  });
+
+  it("archive and restore report a status that could not be saved", async () => {
+    await fs.chmod(path.join(vault, "alpha", "!Project Dashboard.md"), 0o000);
+    await expect(archiveProject(vault, { project: "alpha" })).rejects.toThrow(/Moved to .*_archive\/alpha".*EACCES/);
+    await expect(restoreProject(vault, { project: "alpha" })).rejects.toThrow(/Moved to .*vault\/alpha".*EACCES/);
+  });
+
+  it("archive and restore work without a dashboard", async () => {
+    await fs.rm(path.join(vault, "alpha", "!Project Dashboard.md"));
     await archiveProject(vault, { project: "alpha" });
     await restoreProject(vault, { project: "alpha" });
     expect(await exists(path.join(vault, "alpha", "Board.md"))).toBe(true);
@@ -140,6 +203,57 @@ describe("archive / restore / delete", () => {
     await archiveProject(vault, { project: "alpha" });
     await deleteProject(vault, { project: "alpha" });
     expect(await exists(path.join(vault, "_archive", "alpha"))).toBe(false);
+  });
+
+  describe("names that do not point at one project", () => {
+    beforeEach(async () => {
+      await createProject(vault, { name: "old", description: "x" });
+      await archiveProject(vault, { project: "old" });
+      await fs.writeFile(path.join(sandbox, "outside.md"), "outside");
+    });
+
+    it.each([
+      [{ project: "" }],
+      [{ project: "." }],
+      [{ project: ".." }],
+      [{ project: "../alpha" }],
+      [{ project: "old/.." }],
+      [{ project: "", fromArchive: false }],
+      [{ project: ".", fromArchive: false }],
+      [{ project: "..", fromArchive: false }],
+      [{ project: "alpha/../..", fromArchive: false }],
+      [{ project: "_archive", fromArchive: false }],
+      [{ project: "alpha/../_archive/", fromArchive: false }],
+      [{ project: "_Archive", fromArchive: false }],
+    ])("deleteProject refuses %j", async (args) => {
+      const before = await snapshot(sandbox);
+      await expect(deleteProject(vault, args)).rejects.toThrow(/outside|whole archive/);
+      expect(await snapshot(sandbox)).toEqual(before);
+    });
+
+    // "../_archive/old" is inside the archive, but the same name joined onto the vault is not
+    it.each(["", ".", "..", "../alpha", "old/../../alpha", "../_archive/old"])("restoreProject refuses %j", async (project) => {
+      await fs.mkdir(path.join(sandbox, "_archive"));
+      const before = await snapshot(sandbox);
+      await expect(restoreProject(vault, { project })).rejects.toThrow(/outside/);
+      expect(await snapshot(sandbox)).toEqual(before);
+    });
+  });
+
+  it("a refused archive or restore leaves both copies as they were", async () => {
+    await archiveProject(vault, { project: "alpha" });
+    await createProject(vault, { name: "alpha", description: "second" });
+    const before = await snapshot(sandbox);
+    await expect(archiveProject(vault, { project: "alpha" })).rejects.toThrow();
+    await expect(restoreProject(vault, { project: "alpha" })).rejects.toThrow();
+    expect(await snapshot(sandbox)).toEqual(before);
+  });
+
+  it("deleteProject with fromArchive: false removes only that project", async () => {
+    await createProject(vault, { name: "beta", description: "x" });
+    await deleteProject(vault, { project: "beta", fromArchive: false });
+    expect(await exists(path.join(vault, "beta"))).toBe(false);
+    expect(await exists(path.join(vault, "alpha", "Board.md"))).toBe(true);
   });
 
   it("listProjects includeArchived shows archived projects", async () => {
@@ -381,6 +495,24 @@ describe("linkEntity", () => {
     const matches = content.match(/abc1234/g) || [];
     expect(matches).toHaveLength(1);
     expect(content).toContain('"def5678"');
+  });
+
+  it("links a bug by its full name", async () => {
+    await addBug(vault, { project: "alpha", title: "Broken", description: "d" });
+    await linkEntity(vault, { project: "alpha", entity: "BUG - Broken", commits: ["abc1234"] });
+    const bug = await fs.readFile(path.join(vault, "alpha", "BUG - Broken.md"), "utf-8");
+    expect(bug).toContain('commits: ["abc1234"]');
+  });
+
+  it("takes a bug name, not a path to another note", async () => {
+    await createProject(vault, { name: "sub", description: "x", parent: "alpha" });
+    await fs.writeFile(path.join(vault, "note.md"), "not in the project");
+    await fs.writeFile(path.join(sandbox, "outside.md"), "outside");
+    const before = await snapshot(sandbox);
+    for (const entity of ["BUG - x/../../note", "BUG - x/../../../outside", "BUG - x/../README", "BUG - x/../sub/README"]) {
+      await expect(linkEntity(vault, { project: "alpha", entity, commits: ["abc1234"] })).rejects.toThrow(/not a bug name/);
+    }
+    expect(await snapshot(sandbox)).toEqual(before);
   });
 
   it("rejects unknown entity formats", async () => {

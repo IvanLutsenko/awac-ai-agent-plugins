@@ -250,14 +250,14 @@ Project tracking, task management with kanban boards, bug logging, decision reco
 /track-stop                 # Save session to Obsidian
 ```
 
-**Status:** ✅ Production Ready | **Version:** 4.5.6
+**Status:** ✅ Production Ready | **Version:** 4.5.8
 
-**What's New in 4.5.6:**
-- **Fixed:** commits are tracked. `track-commit.sh` read `tool_output`, but the event field is `tool_response`, so no commit was ever recorded. The hash now comes only from git's own `[branch hash]` line.
-- **Fixed:** the `PermissionRequest` hook works for the installed plugin: it knows the `mcp__plugin_obsidian-tracker_obsidian__*` names and returns `decision.behavior`, the format this event reads. `initVault` and `archiveProject` are no longer on the auto-allow list.
-- **Fixed:** a fresh session is no longer reported as an orphan outside UTC: `session-startup.sh` read the UTC start time as local time.
-- **Fixed:** after `/clear` the request to write a session summary reaches Claude (`additionalContext`); before, only the user saw it. If the session could not be written to the vault, the tracking file stays.
-- **Fixed:** hook tests use a temporary `HOME` and no longer overwrite the real `~/.config/obsidian-tracker/config.json`.
+**What's New in 4.5.8:**
+- **Fixed:** parallel sessions no longer lose tasks. Every MCP tool that writes now holds a lock file of the vault in `~/.config/obsidian-tracker/locks/`, so two servers on one vault cannot take the same task number or drop each other's board cards. A lock left by a dead process is taken over; while a live one holds it, each call waits about 30 seconds in its turn and then fails without changing anything. Edits made by hand in Obsidian, or by other programs, do not take the lock.
+- **Fixed:** an unreadable board is an error, not an empty board that gets written back. The same goes for the README in `updateProject` and for task and decision numbers. The session log is appended to, never rewritten.
+- **Changed:** notes are replaced in one step (temporary dot-file, then rename), so a crash cannot leave half a file. An updated note loses its creation date, Finder tags and access lists; a read-only note is still refused.
+- **Fixed:** a failed write no longer leaves a task without a card or two active decisions.
+- Restart running sessions after the update: a server on the old version does not know about the lock.
 
 **Features:**
 - Auto-tracking via hooks (PreCompact, SessionStart, PostToolUse)

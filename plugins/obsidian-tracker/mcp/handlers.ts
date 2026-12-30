@@ -22,7 +22,9 @@ import {
   formatTaskId,
   taskFileRegex,
   taskLinkRegex,
-  withProjectLock,
+  withVaultLock,
+  readIfExists,
+  writeFileAtomic,
   renderSessionEntry,
 } from "./helpers.js";
 
@@ -30,12 +32,18 @@ export type ToolResult = { content: Array<{ type: string; text: string }>; isErr
 export type ToolArgs = Record<string, any> | undefined;
 export type Handler = (vaultPath: string, args: ToolArgs) => Promise<ToolResult>;
 
+/** Join a caller-supplied name onto base. Refuses base itself ("", ".") and anything above it ("../x"). */
+function resolveInside(base: string, name: string): string {
+  const target = path.join(base, name);
+  if (!path.resolve(target).startsWith(path.resolve(base) + path.sep)) {
+    throw new Error(`"${name}" points outside "${base}"`);
+  }
+  return target;
+}
+
 async function resolveProjectPath(vaultPath: string, name: string): Promise<string> {
   // 1. Exact path (handles "project" and "parent/subproject")
-  const exactPath = path.join(vaultPath, name);
-  if (!path.resolve(exactPath).startsWith(path.resolve(vaultPath) + path.sep)) {
-    throw new Error(`Project name "${name}" escapes the vault`);
-  }
+  const exactPath = resolveInside(vaultPath, name);
   if (await validateVaultPath(exactPath)) return exactPath;
 
   // 2. Recursive search by short name
@@ -50,6 +58,27 @@ async function resolveProjectPath(vaultPath: string, name: string): Promise<stri
 
   throw new Error(`Project "${name}" not found`);
 }
+
+/**
+ * Tool that writes into the vault: runs alone among all servers. It must not call another such tool.
+ * The existing project named in args[nameArg] is resolved before the wait and compared after it:
+ * if it was moved meanwhile, the short name can lead to another project.
+ */
+function writer(handler: Handler, nameArg?: "project" | "parent"): Handler {
+  return async (vaultPath, args) => {
+    const name = nameArg && (args?.[nameArg] as string | undefined);
+    const find = async () => (name ? resolveProjectPath(vaultPath, name) : null);
+    const asked = await find();
+    return withVaultLock(vaultPath, async () => {
+      if ((await find()) !== asked) {
+        throw new Error(`Project "${name}" was moved by another call, nothing was changed`);
+      }
+      return handler(vaultPath, args);
+    });
+  };
+}
+
+const projectWriter = (handler: Handler): Handler => writer(handler, "project");
 
 async function findProjectByName(dir: string, name: string, matches: string[]): Promise<void> {
   try {
@@ -288,7 +317,7 @@ export async function getProject(vaultPath: string, args: ToolArgs): Promise<Too
   };
 }
 
-export async function createProject(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const createProject = writer(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectName = sanitizeTitle(args.name as string);
   const parentName = args.parent as string | undefined;
@@ -299,6 +328,16 @@ export async function createProject(vaultPath: string, args: ToolArgs): Promise<
     projectPath = path.join(parentPath, projectName);
   } else {
     projectPath = getProjectPath(vaultPath, projectName);
+  }
+
+  for (const file of ["!Project Dashboard.md", "README.md", "Board.md"]) {
+    const found = await fs.lstat(path.join(projectPath, file)).catch((err: any) => {
+      if (err?.code !== "ENOENT") throw err;
+      return null;
+    });
+    if (found) {
+      throw new Error(`Project "${projectName}" already exists: ${file} found in "${projectPath}". Nothing was changed.`);
+    }
   }
 
   await fs.mkdir(projectPath, { recursive: true });
@@ -333,12 +372,12 @@ tags: [project, ${projectTag}]
 #project #${projectTag}
 `;
 
-  await fs.writeFile(path.join(projectPath, "!Project Dashboard.md"), dashboard);
-  await fs.writeFile(path.join(projectPath, "README.md"), `# ${projectName}\n\n${args.description ?? "N/A"}\n`);
+  await fs.writeFile(path.join(projectPath, "!Project Dashboard.md"), dashboard, { flag: "wx" });
+  await fs.writeFile(path.join(projectPath, "README.md"), `# ${projectName}\n\n${args.description ?? "N/A"}\n`, { flag: "wx" });
 
   // Kanban board
   const boardContent = "---\nkanban-plugin: basic\n---\n\n## Backlog\n\n## In Progress\n\n## Review\n\n## Done\n";
-  await fs.writeFile(path.join(projectPath, "Board.md"), boardContent);
+  await fs.writeFile(path.join(projectPath, "Board.md"), boardContent, { flag: "wx" });
 
   return {
     content: [{
@@ -350,9 +389,9 @@ tags: [project, ${projectTag}]
       }, null, 2),
     }],
   };
-}
+}, "parent");
 
-export async function addBug(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const addBug = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectPath = await resolveProjectPath(vaultPath, args.project as string);
 
@@ -382,7 +421,7 @@ ${description}
 `;
 
   const bugPath = path.join(projectPath, `BUG - ${title}.md`);
-  await fs.writeFile(bugPath, bugContent);
+  await writeFileAtomic(bugPath, bugContent);
 
   return {
     content: [{
@@ -394,9 +433,9 @@ ${description}
       }, null, 2),
     }],
   };
-}
+});
 
-export async function addSession(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const addSession = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectPath = await resolveProjectPath(vaultPath, args.project as string);
 
@@ -408,11 +447,6 @@ export async function addSession(vaultPath: string, args: ToolArgs): Promise<Too
   const time = now.toISOString().split("T")[1].slice(0, 5);
   const sessionPath = path.join(sessionsPath, `Session - ${date}.md`);
 
-  let existingContent = "";
-  try {
-    existingContent = await fs.readFile(sessionPath, "utf-8");
-  } catch {}
-
   const sessionEntry = renderSessionEntry({
     time,
     goal: args.goal as string | undefined,
@@ -421,7 +455,8 @@ export async function addSession(vaultPath: string, args: ToolArgs): Promise<Too
     nextSteps: args.nextSteps as string | undefined,
   });
 
-  await fs.writeFile(sessionPath, existingContent + sessionEntry);
+  // Append, not read + rename: hooks/session-clear.sh appends to the same file without the lock
+  await fs.appendFile(sessionPath, sessionEntry);
 
   return {
     content: [{
@@ -433,7 +468,7 @@ export async function addSession(vaultPath: string, args: ToolArgs): Promise<Too
       }, null, 2),
     }],
   };
-}
+});
 
 export async function search(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
   if (!args) throw new Error("Missing arguments");
@@ -475,7 +510,7 @@ export async function search(vaultPath: string, args: ToolArgs): Promise<ToolRes
   };
 }
 
-export async function archiveProject(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const archiveProject = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectName = args.project as string;
   const projectPath = await resolveProjectPath(vaultPath, projectName);
@@ -483,15 +518,16 @@ export async function archiveProject(vaultPath: string, args: ToolArgs): Promise
   const archivePath = path.join(vaultPath, "_archive");
   await fs.mkdir(archivePath, { recursive: true });
 
-  const dashboardPath = path.join(projectPath, "!Project Dashboard.md");
-  try {
-    await updateTaskFrontmatter(dashboardPath, { status: "Archived" });
-  } catch {
-    // Dashboard may not exist, proceed anyway
-  }
-
+  // Move first: a refused rename (same name already archived) must leave the status alone
   const archivedPath = path.join(archivePath, path.basename(projectPath));
   await fs.rename(projectPath, archivedPath);
+
+  try {
+    await updateTaskFrontmatter(path.join(archivedPath, "!Project Dashboard.md"), { status: "Archived" });
+  } catch (err: any) {
+    if (err?.code !== "ENOENT") throw new Error(`Moved to "${archivedPath}", but its status was not updated: ${err?.message}`);
+    // Dashboard may not exist, proceed anyway
+  }
 
   return {
     content: [{
@@ -503,25 +539,25 @@ export async function archiveProject(vaultPath: string, args: ToolArgs): Promise
       }, null, 2),
     }],
   };
-}
+});
 
-export async function restoreProject(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const restoreProject = writer(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectName = args.project as string;
-  const archivedPath = path.join(vaultPath, "_archive", projectName);
+  const archivedPath = resolveInside(path.join(vaultPath, "_archive"), projectName);
+  const restoredPath = resolveInside(vaultPath, projectName);
 
   const exists = await validateVaultPath(archivedPath);
   if (!exists) throw new Error(`Archived project "${projectName}" not found in _archive`);
 
-  const dashboardPath = path.join(archivedPath, "!Project Dashboard.md");
+  await fs.rename(archivedPath, restoredPath);
+
   try {
-    await updateTaskFrontmatter(dashboardPath, { status: "Active" });
-  } catch {
+    await updateTaskFrontmatter(path.join(restoredPath, "!Project Dashboard.md"), { status: "Active" });
+  } catch (err: any) {
+    if (err?.code !== "ENOENT") throw new Error(`Moved to "${restoredPath}", but its status was not updated: ${err?.message}`);
     // Dashboard may not exist
   }
-
-  const restoredPath = getProjectPath(vaultPath, projectName);
-  await fs.rename(archivedPath, restoredPath);
 
   return {
     content: [{
@@ -533,16 +569,18 @@ export async function restoreProject(vaultPath: string, args: ToolArgs): Promise
       }, null, 2),
     }],
   };
-}
+});
 
-export async function deleteProject(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const deleteProject = writer(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectName = args.project as string;
   const fromArchive = (args.fromArchive as boolean) ?? true;
 
-  const targetPath = fromArchive
-    ? path.join(vaultPath, "_archive", projectName)
-    : getProjectPath(vaultPath, projectName);
+  const targetPath = resolveInside(fromArchive ? path.join(vaultPath, "_archive") : vaultPath, projectName);
+  // Case-insensitive: "_Archive" is the same folder on macOS
+  if (path.relative(vaultPath, targetPath).toLowerCase() === "_archive") {
+    throw new Error("Refusing to delete the whole archive. Name one project in it.");
+  }
 
   const exists = await validateVaultPath(targetPath);
   if (!exists) {
@@ -562,9 +600,9 @@ export async function deleteProject(vaultPath: string, args: ToolArgs): Promise<
       }, null, 2),
     }],
   };
-}
+});
 
-export async function closeBug(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const closeBug = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectPath = await resolveProjectPath(vaultPath, args.project as string);
 
@@ -602,7 +640,7 @@ export async function closeBug(vaultPath: string, args: ToolArgs): Promise<ToolR
     );
   }
 
-  await fs.writeFile(bugPath, content);
+  await writeFileAtomic(bugPath, content);
 
   return {
     content: [{
@@ -615,9 +653,9 @@ export async function closeBug(vaultPath: string, args: ToolArgs): Promise<ToolR
       }, null, 2),
     }],
   };
-}
+});
 
-export async function addTask(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const addTask = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectPath = await resolveProjectPath(vaultPath, args.project as string);
 
@@ -637,14 +675,16 @@ export async function addTask(vaultPath: string, args: ToolArgs): Promise<ToolRe
   }
   yaml += `---\n`;
 
-  // Id allocation + create + board update run under a per-project lock so
-  // concurrent addTask calls get distinct ids and neither board write is lost.
-  // wx flag additionally refuses to overwrite an existing file (cross-process).
-  return withProjectLock(projectPath, async () => {
-    const taskId = await getNextTaskId(projectPath);
-    const idStr = formatTaskId(taskId);
-    const taskPath = path.join(projectPath, `TASK-${idStr} - ${title}.md`);
-    const taskContent = `${yaml}
+  // Id allocation + create + board update run under the vault lock, so parallel
+  // addTask calls get distinct ids and neither board write is lost.
+  // wx flag additionally refuses to overwrite an existing file.
+  // Read the board first: if it cannot be read, no task file is left without a card
+  const boardPath = path.join(projectPath, "Board.md");
+  const columns = await parseBoard(boardPath);
+  const taskId = await getNextTaskId(projectPath);
+  const idStr = formatTaskId(taskId);
+  const taskPath = path.join(projectPath, `TASK-${idStr} - ${title}.md`);
+  const taskContent = `${yaml}
 # TASK-${idStr}: ${title}
 
 ## Description
@@ -654,29 +694,31 @@ export async function addTask(vaultPath: string, args: ToolArgs): Promise<ToolRe
 ---
 #task #${priority}
 `;
-    await fs.writeFile(taskPath, taskContent, { flag: "wx" });
+  await fs.writeFile(taskPath, taskContent, { flag: "wx" });
 
-    // Add to board
-    const boardPath = path.join(projectPath, "Board.md");
-    const columns = await parseBoard(boardPath);
-    columns.get("Backlog")!.push(`- [ ] [[TASK-${idStr} - ${title}]]`);
+  // Add to board
+  columns.get("Backlog")!.push(`- [ ] [[TASK-${idStr} - ${title}]]`);
+  try {
     await writeBoard(boardPath, columns);
+  } catch (err) {
+    await fs.rm(taskPath, { force: true }); // no task without a card
+    throw err;
+  }
 
-    return {
-      content: [{
-        type: "text",
-        text: JSON.stringify({
-          success: true,
-          taskId,
-          path: taskPath,
-          message: `Task TASK-${idStr} created: "${title}"`,
-        }, null, 2),
-      }],
-    };
-  });
-}
+  return {
+    content: [{
+      type: "text",
+      text: JSON.stringify({
+        success: true,
+        taskId,
+        path: taskPath,
+        message: `Task TASK-${idStr} created: "${title}"`,
+      }, null, 2),
+    }],
+  };
+});
 
-export async function updateTask(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const updateTask = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectPath = await resolveProjectPath(vaultPath, args.project as string);
 
@@ -744,7 +786,7 @@ export async function updateTask(vaultPath: string, args: ToolArgs): Promise<Too
       }, null, 2),
     }],
   };
-}
+});
 
 export async function listTasks(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
   if (!args) throw new Error("Missing arguments");
@@ -787,21 +829,19 @@ export async function listTasks(vaultPath: string, args: ToolArgs): Promise<Tool
   };
 }
 
-export async function deleteTask(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const deleteTask = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectPath = await resolveProjectPath(vaultPath, args.project as string);
   const taskId = args.taskId as number;
 
-  // Find and delete task file
+  // Find task file
+  const boardPath = path.join(projectPath, "Board.md");
+  const columns = await parseBoard(boardPath);
   const files = await fs.readdir(projectPath);
   const taskFile = files.find(f => taskFileRegex(taskId).test(f));
   if (!taskFile) throw new Error(`Task TASK-${taskId} not found`);
 
-  await fs.rm(path.join(projectPath, taskFile));
-
-  // Remove from board
-  const boardPath = path.join(projectPath, "Board.md");
-  const columns = await parseBoard(boardPath);
+  // Remove from board first: if that fails, the task is still whole and the call can be repeated
   const taskPattern = taskLinkRegex(taskId);
 
   for (const [, items] of columns) {
@@ -813,6 +853,7 @@ export async function deleteTask(vaultPath: string, args: ToolArgs): Promise<Too
   }
 
   await writeBoard(boardPath, columns);
+  await fs.rm(path.join(projectPath, taskFile));
 
   return {
     content: [{
@@ -823,11 +864,16 @@ export async function deleteTask(vaultPath: string, args: ToolArgs): Promise<Too
       }, null, 2),
     }],
   };
-}
+});
 
-export async function updateProject(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const updateProject = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectPath = await resolveProjectPath(vaultPath, args.project as string);
+
+  // Read before the dashboard is changed: if this fails, nothing is
+  const readmePath = path.join(projectPath, "README.md");
+  const oldReadme = args.description || args.context ? await readIfExists(readmePath) : null;
+  let readme = oldReadme;
 
   // Update dashboard frontmatter
   const dashboardPath = path.join(projectPath, "!Project Dashboard.md");
@@ -840,40 +886,31 @@ export async function updateProject(vaultPath: string, args: ToolArgs): Promise<
   if (Object.keys(updates).length > 0) {
     try {
       await updateTaskFrontmatter(dashboardPath, updates);
-    } catch {
+    } catch (err: any) {
+      if (err?.code !== "ENOENT") throw err;
       // No dashboard — update README description instead
     }
   }
 
   // Update README description
-  if (args.description) {
-    const readmePath = path.join(projectPath, "README.md");
-    try {
-      let readme = await fs.readFile(readmePath, "utf-8");
-      // Replace first paragraph after the heading
-      const lines = readme.split("\n");
-      const headingIdx = lines.findIndex(l => l.startsWith("# "));
-      if (headingIdx !== -1 && headingIdx + 2 < lines.length) {
-        lines[headingIdx + 2] = args.description as string;
-        readme = lines.join("\n");
-      }
-      await fs.writeFile(readmePath, readme);
-    } catch {}
-  }
-
-  // Append context to README
-  if (args.context) {
-    const readmePath = path.join(projectPath, "README.md");
-    try {
-      let readme = await fs.readFile(readmePath, "utf-8");
-      readme += `\n${args.context}\n`;
-      await fs.writeFile(readmePath, readme);
-    } catch {
-      // Create README if missing
-      const projectName = path.basename(projectPath);
-      await fs.writeFile(readmePath, `# ${projectName}\n\n${args.context}\n`);
+  if (args.description && readme !== null) {
+    // Replace first paragraph after the heading
+    const lines = readme.split("\n");
+    const headingIdx = lines.findIndex(l => l.startsWith("# "));
+    if (headingIdx !== -1 && headingIdx + 2 < lines.length) {
+      lines[headingIdx + 2] = args.description as string;
+      readme = lines.join("\n");
     }
   }
+
+  // Append context to README, create it if missing
+  if (args.context) {
+    readme = readme === null
+      ? `# ${path.basename(projectPath)}\n\n${args.context}\n`
+      : `${readme}\n${args.context}\n`;
+  }
+
+  if (readme !== null && readme !== oldReadme) await writeFileAtomic(readmePath, readme);
 
   return {
     content: [{
@@ -888,9 +925,9 @@ export async function updateProject(vaultPath: string, args: ToolArgs): Promise<
       }, null, 2),
     }],
   };
-}
+});
 
-export async function addSessionSummary(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const addSessionSummary = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectPath = await resolveProjectPath(vaultPath, args.project as string);
 
@@ -946,7 +983,7 @@ export async function addSessionSummary(vaultPath: string, args: ToolArgs): Prom
     "",
   ].join("\n");
 
-  await fs.writeFile(summaryPath, frontmatter + body);
+  await writeFileAtomic(summaryPath, frontmatter + body);
 
   return {
     content: [{
@@ -958,7 +995,7 @@ export async function addSessionSummary(vaultPath: string, args: ToolArgs): Prom
       }, null, 2),
     }],
   };
-}
+});
 
 export async function getResumeContext(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
   if (!args) throw new Error("Missing arguments");
@@ -1077,7 +1114,7 @@ export async function getResumeContext(vaultPath: string, args: ToolArgs): Promi
   };
 }
 
-export async function addDecision(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const addDecision = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectPath = await resolveProjectPath(vaultPath, args.project as string);
 
@@ -1089,12 +1126,11 @@ export async function addDecision(vaultPath: string, args: ToolArgs): Promise<To
   const linkedTasks = args.linkedTasks as string[] || [];
   const linkedBugs = args.linkedBugs as string[] || [];
 
-  // Id allocation + create under the project lock — see addTask.
-  const { idStr, filePath } = await withProjectLock(projectPath, async () => {
-    const id = await getNextDecisionId(projectPath);
-    const idStr = String(id).padStart(3, "0");
-    const filePath = path.join(decisionsPath, `DEC-${idStr} - ${title}.md`);
-    const content = `---
+  // Id allocation + create under the vault lock — see addTask.
+  const id = await getNextDecisionId(projectPath);
+  const idStr = String(id).padStart(3, "0");
+  const filePath = path.join(decisionsPath, `DEC-${idStr} - ${title}.md`);
+  const content = `---
 type: decision
 id: DEC-${idStr}
 status: Active
@@ -1118,9 +1154,7 @@ ${args.decision}
 ## Consequences
 ${args.consequences}
 `;
-    await fs.writeFile(filePath, content, { flag: "wx" });
-    return { idStr, filePath };
-  });
+  await fs.writeFile(filePath, content, { flag: "wx" });
 
   return {
     content: [{
@@ -1133,7 +1167,7 @@ ${args.consequences}
       }, null, 2),
     }],
   };
-}
+});
 
 export async function getDecision(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
   if (!args) throw new Error("Missing arguments");
@@ -1177,7 +1211,7 @@ export async function getDecision(vaultPath: string, args: ToolArgs): Promise<To
   };
 }
 
-export async function closeDecision(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const closeDecision = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectPath = await resolveProjectPath(vaultPath, args.project as string);
   const decisionsPath = path.join(projectPath, "Decisions");
@@ -1193,7 +1227,7 @@ export async function closeDecision(vaultPath: string, args: ToolArgs): Promise<
   if (args.reason) {
     content = content.replace(/## Consequences/, `## Close Reason\n${args.reason}\n\n## Consequences`);
   }
-  await fs.writeFile(filePath, content);
+  await writeFileAtomic(filePath, content);
 
   return {
     content: [{
@@ -1204,9 +1238,9 @@ export async function closeDecision(vaultPath: string, args: ToolArgs): Promise<
       }, null, 2),
     }],
   };
-}
+});
 
-export async function supersedeDecision(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const supersedeDecision = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectPath = await resolveProjectPath(vaultPath, args.project as string);
   const decisionsPath = path.join(projectPath, "Decisions");
@@ -1215,6 +1249,9 @@ export async function supersedeDecision(vaultPath: string, args: ToolArgs): Prom
   const decFiles = await fs.readdir(decisionsPath);
   const oldDecFile = decFiles.find(f => f.startsWith(`DEC-${oldIdStr}`));
   if (!oldDecFile) throw new Error(`Decision DEC-${oldIdStr} not found`);
+  // Read before creating the new one: if this fails, no half-made pair is left
+  const oldFilePath = path.join(decisionsPath, oldDecFile);
+  let oldContent = await fs.readFile(oldFilePath, "utf-8");
 
   // Create new decision
   const newId = await getNextDecisionId(projectPath);
@@ -1250,11 +1287,14 @@ ${args.newConsequences}
   await fs.writeFile(newFilePath, newContent, { flag: "wx" });
 
   // Update old decision
-  const oldFilePath = path.join(decisionsPath, oldDecFile);
-  let oldContent = await fs.readFile(oldFilePath, "utf-8");
   oldContent = oldContent.replace(/^status: Active$/m, "status: Superseded");
   oldContent = oldContent.replace(/^superseded-by:\s*$/m, `superseded-by: DEC-${newIdStr}`);
-  await fs.writeFile(oldFilePath, oldContent);
+  try {
+    await writeFileAtomic(oldFilePath, oldContent);
+  } catch (err) {
+    await fs.rm(newFilePath, { force: true }); // no second active decision
+    throw err;
+  }
 
   return {
     content: [{
@@ -1268,7 +1308,7 @@ ${args.newConsequences}
       }, null, 2),
     }],
   };
-}
+});
 
 export async function listDecisions(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
   if (!args) throw new Error("Missing arguments");
@@ -1303,7 +1343,7 @@ export async function listDecisions(vaultPath: string, args: ToolArgs): Promise<
   };
 }
 
-export async function linkEntity(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
+export const linkEntity = projectWriter(async (vaultPath, args) => {
   if (!args) throw new Error("Missing arguments");
   const projectPath = await resolveProjectPath(vaultPath, args.project as string);
   const entity = args.entity as string;
@@ -1319,6 +1359,7 @@ export async function linkEntity(vaultPath: string, args: ToolArgs): Promise<Too
     if (!taskFile) throw new Error(`Entity ${entity} not found`);
     filePath = path.join(projectPath, taskFile);
   } else if (entity.startsWith("BUG -") || entity.startsWith("BUG -")) {
+    if (path.basename(entity) !== entity) throw new Error(`"${entity}" is not a bug name`);
     filePath = path.join(projectPath, `${entity}.md`);
   } else if (entity.startsWith("DEC-")) {
     const decisionsPath = path.join(projectPath, "Decisions");
@@ -1358,7 +1399,7 @@ export async function linkEntity(vaultPath: string, args: ToolArgs): Promise<Too
     }
 
     content = `---\n${fm}\n---` + content.slice(fmMatch[0].length);
-    await fs.writeFile(filePath, content);
+    await writeFileAtomic(filePath, content);
   } else {
     // No frontmatter — prepend it
     const linkLines: string[] = ["---"];
@@ -1368,7 +1409,7 @@ export async function linkEntity(vaultPath: string, args: ToolArgs): Promise<Too
     if (args.sessions) linkLines.push(`linked-sessions: [${(args.sessions as string[]).map(v => `"${v}"`).join(", ")}]`);
     linkLines.push("---\n");
     content = linkLines.join("\n") + content;
-    await fs.writeFile(filePath, content);
+    await writeFileAtomic(filePath, content);
   }
 
   return {
@@ -1381,7 +1422,7 @@ export async function linkEntity(vaultPath: string, args: ToolArgs): Promise<Too
       }, null, 2),
     }],
   };
-}
+});
 
 export async function findProjectByLocalPath(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
   if (!args) throw new Error("Missing arguments");
