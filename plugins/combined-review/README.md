@@ -189,6 +189,11 @@ reactions are dropped; "resolved" is the forge's flag
 that a thread was closed, not proof that the finding was right. The script counts reviewers and does
 not list them.
 
+Not shipped: an HTML page, numbers kept over months and years (build both from `--json`, it carries a
+record per thread), issue keys in a form other than `PROJ-123`, and an option for the
+five-thread minimum for printing a share, which is a constant in `scripts/review-stats.py`. If you need one of these, or the numbers look wrong on your
+forge, open an [issue](https://github.com/IvanLutsenko/awac-ai-agent-plugins/issues) or a pull request.
+
 ## Default Agents (5)
 
 | Agent | Focus | Model |
@@ -441,6 +446,8 @@ Every finding includes file path and line number:
 ---
 
 ## Changelog
+
+Something missing or wrong in a release? Open an [issue](https://github.com/IvanLutsenko/awac-ai-agent-plugins/issues) or a pull request.
 
 ### 1.30.0
 

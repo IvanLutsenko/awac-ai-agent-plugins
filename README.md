@@ -528,6 +528,9 @@ Nyan Cat and a rainbow across the whole terminal width over Claude Code's turn s
 
 ## Contributing
 
+A bug, a wrong finding or a missing feature: open an [issue](https://github.com/IvanLutsenko/awac-ai-agent-plugins/issues). Pull requests are welcome;
+a small fix needs no issue first.
+
 For working on the plugins in a clone of this repo; installing them needs
 none of this. Enable the repo's git hooks once after cloning:
 
