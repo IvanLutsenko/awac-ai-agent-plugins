@@ -241,9 +241,14 @@ To disable auto-allow entirely, disable the plugin or remove the `PermissionRequ
 
 ## Version
 
-4.5.6
+4.5.7
 
 ## Changelog
+
+### 4.5.7
+- **Fixed:** `deleteProject` can no longer delete the vault, the folder above it, or the whole archive. It joined the name to the path unchecked, so `..` or an empty name removed every project. `restoreProject` and `linkEntity` had the same hole: one could move a project out of the vault, the other edit a note outside the project. The paths go through the check that the other tools already had; `linkEntity` takes a bug name, not a path.
+- **Fixed:** `archiveProject` and `restoreProject` change the status after the move, so a refused call leaves the project as it was, and a status that could not be saved is an error.
+- **Fixed:** `createProject` refuses when the dashboard, README or board already exists, before it writes anything. It used to reset the board and rewrite the README of a live project, and report success.
 
 ### 4.5.6
 - **Fixed:** commits are tracked. `track-commit.sh` read `tool_output`, but the event field is `tool_response`, so no commit was ever recorded. The hash now comes only from git's own `[branch hash]` line.

@@ -30,12 +30,18 @@ export type ToolResult = { content: Array<{ type: string; text: string }>; isErr
 export type ToolArgs = Record<string, any> | undefined;
 export type Handler = (vaultPath: string, args: ToolArgs) => Promise<ToolResult>;
 
+/** Join a caller-supplied name onto base. Refuses base itself ("", ".") and anything above it ("../x"). */
+function resolveInside(base: string, name: string): string {
+  const target = path.join(base, name);
+  if (!path.resolve(target).startsWith(path.resolve(base) + path.sep)) {
+    throw new Error(`"${name}" points outside "${base}"`);
+  }
+  return target;
+}
+
 async function resolveProjectPath(vaultPath: string, name: string): Promise<string> {
   // 1. Exact path (handles "project" and "parent/subproject")
-  const exactPath = path.join(vaultPath, name);
-  if (!path.resolve(exactPath).startsWith(path.resolve(vaultPath) + path.sep)) {
-    throw new Error(`Project name "${name}" escapes the vault`);
-  }
+  const exactPath = resolveInside(vaultPath, name);
   if (await validateVaultPath(exactPath)) return exactPath;
 
   // 2. Recursive search by short name
@@ -301,6 +307,16 @@ export async function createProject(vaultPath: string, args: ToolArgs): Promise<
     projectPath = getProjectPath(vaultPath, projectName);
   }
 
+  for (const file of ["!Project Dashboard.md", "README.md", "Board.md"]) {
+    const found = await fs.lstat(path.join(projectPath, file)).catch((err: any) => {
+      if (err?.code !== "ENOENT") throw err;
+      return null;
+    });
+    if (found) {
+      throw new Error(`Project "${projectName}" already exists: ${file} found in "${projectPath}". Nothing was changed.`);
+    }
+  }
+
   await fs.mkdir(projectPath, { recursive: true });
 
   const createdDate = new Date().toISOString().split("T")[0];
@@ -333,12 +349,12 @@ tags: [project, ${projectTag}]
 #project #${projectTag}
 `;
 
-  await fs.writeFile(path.join(projectPath, "!Project Dashboard.md"), dashboard);
-  await fs.writeFile(path.join(projectPath, "README.md"), `# ${projectName}\n\n${args.description ?? "N/A"}\n`);
+  await fs.writeFile(path.join(projectPath, "!Project Dashboard.md"), dashboard, { flag: "wx" });
+  await fs.writeFile(path.join(projectPath, "README.md"), `# ${projectName}\n\n${args.description ?? "N/A"}\n`, { flag: "wx" });
 
   // Kanban board
   const boardContent = "---\nkanban-plugin: basic\n---\n\n## Backlog\n\n## In Progress\n\n## Review\n\n## Done\n";
-  await fs.writeFile(path.join(projectPath, "Board.md"), boardContent);
+  await fs.writeFile(path.join(projectPath, "Board.md"), boardContent, { flag: "wx" });
 
   return {
     content: [{
@@ -483,15 +499,16 @@ export async function archiveProject(vaultPath: string, args: ToolArgs): Promise
   const archivePath = path.join(vaultPath, "_archive");
   await fs.mkdir(archivePath, { recursive: true });
 
-  const dashboardPath = path.join(projectPath, "!Project Dashboard.md");
-  try {
-    await updateTaskFrontmatter(dashboardPath, { status: "Archived" });
-  } catch {
-    // Dashboard may not exist, proceed anyway
-  }
-
+  // Move first: a refused rename (same name already archived) must leave the status alone
   const archivedPath = path.join(archivePath, path.basename(projectPath));
   await fs.rename(projectPath, archivedPath);
+
+  try {
+    await updateTaskFrontmatter(path.join(archivedPath, "!Project Dashboard.md"), { status: "Archived" });
+  } catch (err: any) {
+    if (err?.code !== "ENOENT") throw err;
+    // Dashboard may not exist, proceed anyway
+  }
 
   return {
     content: [{
@@ -508,20 +525,20 @@ export async function archiveProject(vaultPath: string, args: ToolArgs): Promise
 export async function restoreProject(vaultPath: string, args: ToolArgs): Promise<ToolResult> {
   if (!args) throw new Error("Missing arguments");
   const projectName = args.project as string;
-  const archivedPath = path.join(vaultPath, "_archive", projectName);
+  const archivedPath = resolveInside(path.join(vaultPath, "_archive"), projectName);
+  const restoredPath = resolveInside(vaultPath, projectName);
 
   const exists = await validateVaultPath(archivedPath);
   if (!exists) throw new Error(`Archived project "${projectName}" not found in _archive`);
 
-  const dashboardPath = path.join(archivedPath, "!Project Dashboard.md");
+  await fs.rename(archivedPath, restoredPath);
+
   try {
-    await updateTaskFrontmatter(dashboardPath, { status: "Active" });
-  } catch {
+    await updateTaskFrontmatter(path.join(restoredPath, "!Project Dashboard.md"), { status: "Active" });
+  } catch (err: any) {
+    if (err?.code !== "ENOENT") throw err;
     // Dashboard may not exist
   }
-
-  const restoredPath = getProjectPath(vaultPath, projectName);
-  await fs.rename(archivedPath, restoredPath);
 
   return {
     content: [{
@@ -540,9 +557,11 @@ export async function deleteProject(vaultPath: string, args: ToolArgs): Promise<
   const projectName = args.project as string;
   const fromArchive = (args.fromArchive as boolean) ?? true;
 
-  const targetPath = fromArchive
-    ? path.join(vaultPath, "_archive", projectName)
-    : getProjectPath(vaultPath, projectName);
+  const targetPath = resolveInside(fromArchive ? path.join(vaultPath, "_archive") : vaultPath, projectName);
+  // Case-insensitive: "_Archive" is the same folder on macOS
+  if (path.relative(vaultPath, targetPath).toLowerCase() === "_archive") {
+    throw new Error("Refusing to delete the whole archive. Name one project in it.");
+  }
 
   const exists = await validateVaultPath(targetPath);
   if (!exists) {
@@ -1319,6 +1338,7 @@ export async function linkEntity(vaultPath: string, args: ToolArgs): Promise<Too
     if (!taskFile) throw new Error(`Entity ${entity} not found`);
     filePath = path.join(projectPath, taskFile);
   } else if (entity.startsWith("BUG -") || entity.startsWith("BUG -")) {
+    if (path.basename(entity) !== entity) throw new Error(`"${entity}" is not a bug name`);
     filePath = path.join(projectPath, `${entity}.md`);
   } else if (entity.startsWith("DEC-")) {
     const decisionsPath = path.join(projectPath, "Decisions");
