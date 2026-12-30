@@ -101,11 +101,6 @@ submitted after a push is dated after it and still sits on the head it was writt
 newest first, 100 per page: ask for `&page=2` when the comment is older than every version on the
 first. If `<commented_sha>` is not in the clone (force-push), treat it as the anchor that is gone.
 
-Before filtering on `resolved`, note Step 4b's baseline: among **all** threads whose `notes[0].author.username`
-is you, resolved ones included, the `<commented_sha>` of the one with the newest `notes[0].created_at` — the last revision
-you reviewed. Never its `position.head_sha`: for a thread on an unchanged line that is the current
-head, the baseline diff comes out empty, and new code passes as already reviewed.
-
 Filter `notes[0]` by:
 - `author.username` == your username from Step 1,
 - `resolved == false` — **strictly false**. `null`/absent means a plain MR comment that GitLab
@@ -139,10 +134,6 @@ query($owner:String!, $name:String!, $number:Int!, $endCursor:String) {
   }
 }' > "$DISC_FILE"
 ```
-
-Before filtering on `isResolved`, note Step 4b's baseline: among **all** threads whose
-`comments.nodes[0].author.login` is you, resolved ones included, the `comments.nodes[0].originalCommit.oid` of the one with the newest
-`comments.nodes[0].createdAt` — the last revision you reviewed.
 
 Filter `nodes` by `isResolved == false` and `comments.nodes[0].author.login` == your login from Step 1.
 
@@ -338,10 +329,17 @@ Skip only with `-new`. Verdicts on your threads say nothing about the rest of th
 can break the line next to it, and a commit can add a file nobody has read. Approving without this
 step approves code no reviewer saw.
 
-**Baseline** — the revision from Step 2 (your own threads only). If `git cat-file -e "<baseline>^{commit}"`
-fails (rebase, force-push), try your next newest thread's revision (on GitLab its `<commented_sha>`).
-None reachable → no baseline: skip the narrowing below — `positions.txt` stays the full PR/MR
-map, agents get no line list — and say so in the report.
+**Baseline** — the last revision you have read in full. A script picks it:
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/review-sweep.py" baseline <number> --forge <github|gitlab>   # --repo <group/project> when it is not origin's
+```
+It prints `baseline: <sha> (<why>)`: the newest of your approvals and of the full reviews recorded in your
+threads' hidden markers. Never take another one by hand: a comment typed on a later push, or a review an
+agent dropped out of, sits on code nobody read through. `<why>` goes into the report; "a thread from before
+the plugin recorded coverage" means the completeness of that review is not known, so say that too. A
+`skipped:` line is a revision a rebase or force-push took away. `baseline: none` → no baseline: build the
+full map as `/review` Step 5 does, agents get no line list, the whole PR/MR is read — say so in the report.
+A non-zero exit → "not reviewed — <the error>", never "nothing new".
 
 Everything below follows this plugin's `/review` instructions (`${CLAUDE_PLUGIN_ROOT}/commands/review.md`;
 in Codex, the plugin's `review` skill) for this PR/MR: same config, the full set of agents, CodeRabbit
@@ -349,75 +347,35 @@ and the second vendor, the same worktree rules. In this order:
 
 1. **`/review` Step 2** — it creates `$CRDIR`, fetches the change and fixes `<diff-spec>`. Nothing in
    this step writes to `$CRDIR` before that.
-2. **The PR/MR position map** — build `$CRDIR/positions.txt` exactly as `/review` Step 5 does. An
-   empty map is broken unless the PR/MR provably adds no line:
+2. **What is new** — `<target>` is the target branch as `/review` Step 2 fetched it:
    ```bash
-   git diff --numstat "<diff-spec>" > "$CRDIR/numstat.txt" || echo "POSITION MAP FAILED"
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/diff-map.py" since --baseline "<baseline>" --head "<head_sha>" \
+     --target "<target>" --spec "<diff-spec>" --out "$CRDIR"
    ```
-   `POSITION MAP FAILED`, or any non-zero first column in `numstat.txt` (`-` for a binary file counts as
-   non-zero), with an empty map → stop the step and report "new code not reviewed — position map
-   failed", never "nothing new", which would let `+approve` through. A clean `numstat.txt` with only
-   zeros in the first column → the PR/MR adds no line, its map is empty by right: go on, only removals
-   can be new there.
-3. **What is new** — two lists, both always built:
-   - **added**: lines added at head since the baseline **and** part of the PR/MR diff; the second
-     condition drops what a rebase pulled in from the target branch. `-M` keeps a file moved since the
-     baseline from counting as all-new, the same reason Step 3 uses it;
-   - **removed**: the author's removals — a dropped guard, or a file put back to the target's version
-     (which can remove code other PR/MR files still use). They are the lines removed between baseline
-     and head minus the lines the target branch removed over the same span (a rebase or a merge of the
-     target brings those in), counted per occurrence, with the PR/MR's own renames applied to the
-     target's paths. `<target>` is the target branch as `/review` Step 2 fetched it.
-   ```bash
-   set -o pipefail
-   git -c core.quotepath=off diff -M --unified=0 "<baseline>" "<head_sha>" > "$CRDIR/since.diff" || echo "SINCE MAP FAILED"
-   python3 -c '<the position-map script from /review Step 5>' < "$CRDIR/since.diff" | sort -u > "$CRDIR/since.txt" \
-     || echo "SINCE MAP FAILED"
-   grep -Fxf "$CRDIR/since.txt" "$CRDIR/positions.txt" > "$CRDIR/positions.new"; [ $? -le 1 ] || echo "SINCE MAP FAILED"
-   MB_OLD=$(git merge-base "<baseline>" "<target>") && MB_NEW=$(git merge-base "<head_sha>" "<target>") \
-     || echo "SINCE MAP FAILED"
-   git -c core.quotepath=off diff -M --unified=0 "$MB_OLD" "$MB_NEW" > "$CRDIR/target.diff" || echo "SINCE MAP FAILED"
-   git -c core.quotepath=off diff -M --name-status "$MB_OLD" "<baseline>" > "$CRDIR/renames.txt" || echo "SINCE MAP FAILED"
-   python3 -c 'import sys
-   from collections import Counter
-   def removed(path, rename):
-       out, path_now, header = Counter(), None, False
-       for line in open(path, encoding="utf-8", errors="replace"):
-           line = line.rstrip("\n")
-           if line.startswith("diff --git "):
-               header = True
-           elif header and line.startswith("--- "):
-               p = line[4:].rstrip("\t")  # git ends a path with a space in it with a tab
-               p = p[2:] if p.startswith("a/") else p
-               path_now = rename.get(p, p)
-           elif line.startswith("@@"):
-               header = False
-           elif not header and line.startswith("-"):
-               out[(path_now, line[1:])] += 1
-       return out
-   rename = {}
-   for row in open(sys.argv[3], encoding="utf-8", errors="replace"):
-       f = row.rstrip("\n").split("\t")
-       if f[0].startswith("R") and len(f) == 3:
-           rename[f[1]] = f[2]
-   left = removed(sys.argv[1], {}) - removed(sys.argv[2], rename)
-   for (p, text), n in sorted(left.items()):
-       for _ in range(n):
-           print(f"{p}\t{text}")' "$CRDIR/since.diff" "$CRDIR/target.diff" "$CRDIR/renames.txt" \
-     > "$CRDIR/removed.new" || echo "SINCE MAP FAILED"
-   ```
-   `grep` exits 1 when nothing matched; 2 is an error. `SINCE MAP FAILED` → not reviewed, say why.
-   Lines are compared by file and text, blank lines and lines that start with `-` included;
-   `core.quotepath=off` keeps non-ASCII paths unquoted, so both sides name a file the same way.
-   Both `positions.new` and `removed.new` empty → nothing new (no commits, or only a rebase): skip the
-   agents and say "no new code since <short baseline>". Otherwise, if `positions.new` is not empty,
-   replace `positions.txt` with it; if it is empty, keep the full PR/MR map.
-4. **`/review` Steps 3–5** — CodeRabbit check, all agents, scoring and filtering. Three differences:
+   It writes two lists of the author's changes, without what a rebase or a merge brought in from the target:
+   - `positions.new`, **added**: lines added at head since the baseline **and** part of the PR/MR diff;
+   - `removed.new`, **removed**: a dropped guard, or a file put back to the target's version (which can
+     remove code other PR/MR files still use); also renamed, deleted and empty files, and what the author
+     put back as it is in the target branch.
+
+   `positions.txt` is then `positions.new`, or the full PR/MR map when nothing was added. The last line is the verdict:
+   - `verdict: new` → go on;
+   - `verdict: unread-only` → only files from `unread.txt` changed: skip the agents, the step is "not fully
+     reviewed — <those files>";
+   - `verdict: nothing-new` (no commits, or only a rebase) → skip the agents and say "no new code since
+     <short baseline>";
+   - `verdict: failed: …` (exit 2) → stop the step, "not reviewed — <the error>". Never "nothing new", which
+     would let `+approve` through.
+
+   `unread.txt` lists what no agent can read off the diff: binary files, mode changes, symlinks,
+   submodules, over the whole PR/MR. Not empty → the report's `Unread:` line names each one, and whatever
+   the verdict says Step 7 gets `incomplete` and holds approval back.
+3. **`/review` Steps 3–5** — CodeRabbit check, all agents, scoring and filtering. Three differences:
    - every agent prompt carries, after the diff, whichever of the two lists is not empty: "Report only
      on these lines; read the rest of the diff for context:" with `positions.new`, and "Report also on
      what these removals did:" with `removed.new` (just "Report only on what these removals did" when
      nothing was added);
-   - `filter-findings.py` runs against `positions.txt` from step 3, so a finding outside the added lines
+   - `filter-findings.py` runs against `positions.txt` from item 2, so a finding outside the added lines
      is dropped however many agents raised it — unless it is about code in `removed.new`. With no added
      lines (`positions.new` empty) there is nothing for the script to place: skip `filter-findings.py`
      and `/review` Step 5's empty-map guard, and keep by hand only the findings about code in
@@ -428,12 +386,14 @@ and the second vendor, the same worktree rules. In this order:
      old-side position on the forge: such a finding is terminal-only, as in `/review --since`.
 
 Do not run `/review`'s Step 6 report — the findings go into this command's report (Step 5 below). With
-`+threads`, post them by `/review` Step 7, against the same narrowed map.
+`+threads`, post them by `/review` Step 7, against the same narrowed map; `--coverage full` when this step
+was "full" as defined below, `partial` otherwise, with `-new`, and when the baseline is "a thread from before
+the plugin recorded coverage".
 
 **Ticket alignment (Agent 8).** `/review` Step 2 also fetches the ticket into `$TKDIR` and Step 4 runs
 Agent 8 on it, by `/review`'s own rules, with four differences here:
 - no `/review-config tracker` setup offer — a re-review is not a first run;
-- its prompt carries item 4's note (`positions.new` and `removed.new`, as for the other agents),
+- its prompt carries item 3's note (`positions.new` and `removed.new`, as for the other agents),
   labelled "`[unrequested]`:", plus "`[missing]`: judge as usual, against the whole tree at
   `Repository root`." With no baseline there is no `positions.new`: Agent 8 gets
   `/review`'s prompt unchanged, like the other agents. `[missing]` is not narrowed: otherwise a re-review that only fixed
@@ -448,8 +408,8 @@ Agent 8 on it, by `/review`'s own rules, with four differences here:
   own threads count; a thread or reply by the PR/MR author justifies nothing.
 
 `/review`'s Cleanup removes `$TKDIR` with `$CRDIR` (see Cleanup below), never before Step 5 is
-printed: Step 5 reads `notes` from `$TKDIR/tickets.json`, also with an empty position map, `SINCE MAP
-FAILED` and "no new code". With "no new code" the agents are
+printed: Step 5 reads `notes` from `$TKDIR/tickets.json`, also with an empty position map, a
+failed verdict and "no new code". With "no new code" the agents are
 skipped, Agent 8 too; the block then prints only the `notes`.
 
 Agent 8 is not one of the five in "full" below: it runs on data, not always. Its `[missing]` lines and
@@ -501,11 +461,12 @@ Revision <short head_sha> ("<last commit subject>"), <N> commits since my commen
 6. `Foo.kt` — `git merge-base <base.sha> <anchor_sha>` exited 128: `bad object`. Fetch and re-run.
 
 
-**New code since <short baseline> — <n> findings:** (or "no new code since <short baseline>", or
+**New code since <short baseline> (<why>) — <n> findings:** (or "no new code since <short baseline>", or
 "not reviewed (-new)", "not reviewed — <why>", "not fully reviewed — <what's missing>", or
 "no baseline — whole MR reviewed")
 Ran: 5 agents · CodeRabbit N findings, K kept · codex N, K kept   (or "<name> unavailable (<reason>)")
 Reviewer rules: `~/path/rules.md` | not applied — <reason>   ← only when `rules` is set
+Unread: `gradle/wrapper.jar` (binary), `run.sh` (mode 100644 -> 100755) — check by eye   ← only when `unread.txt` is not empty
 7. `Bar.kt:88` — <finding in /review's format> [source: …]
 CodeRabbit dropped:
 - `Bar.kt:120` — <reason>
@@ -587,7 +548,7 @@ and say plainly in the summary which unfixed threads you closed, so the deferral
 ## Step 7 — Approve (opt-in)
 
 Only with `+approve` or an explicit ask, and only after Step 6. **Not** when Step 4b reported a finding,
-failed, or was skipped with `-new`: say why approval was held back. `+approve-anyway` (or the user's explicit
+failed, left files unread, or was skipped with `-new`: say why approval was held back. `+approve-anyway` (or the user's explicit
 "approve anyway" in this session) overrides that — never a reply in the PR/MR.
 
 ```bash
@@ -676,16 +637,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/set-review-status.py" <number> --forge <g
   --head "<the head you verified in Step 1>" --review <clean|findings|incomplete> --hold "<id,id>"
 ```
 
-- `clean` — Step 4b covered everything since the baseline, every agent it started finished, and it left no
-  finding that is not a thread on the PR/MR; or there was no new code since the baseline.
-- `findings` — Step 4b left a finding that is not a thread on the PR/MR. Also when `/review` Step 5 dropped or downgraded a finding only because text in the
-  PR/MR (description, comment, commit message) called it intended: that text is the author's and must
-  not lead to an approve. Name that finding in the report.
-- `incomplete` — Step 4b failed, covered part of the new code, or was skipped with `-new`.
-
-Between two values, pass the one lower in this list. An unavailable CodeRabbit or second vendor does
-not make a review incomplete; any other agent this run started and did not get an answer from does. From Ticket alignment only kept `[unrequested]` findings count;
-`[missing]` items and notes never hold a status back — a ticket item may ship in a later PR/MR.
+`--review` takes the values of `/review` Step 8, with its rules for choosing between them; "the review" is
+Step 4b here:
+- `clean` — everything since the baseline was reviewed, or there was no new code since it;
+- `incomplete` also when Step 4b covered part of the new code, left files unread or was skipped with `-new`.
 
 `--hold` lists the open threads that ask nothing of the author, by the id Step 2 gave them (GitLab
 discussion id, GitHub thread node id): ✅ fixed and only waiting to be resolved, ↩️ mine was wrong and

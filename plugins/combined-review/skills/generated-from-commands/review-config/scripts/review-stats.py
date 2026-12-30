@@ -2,7 +2,7 @@
 """Count the review threads this plugin posted in a repository, and how they were received.
 
 The forge is the only store. Both posting helpers end every thread with a hidden marker
-(`<!-- combined-review v=1 source=... severity=... class=... | note for a human reader -->`); this script finds the threads by
+(`<!-- combined-review v=1 source=... severity=... class=... rev=... full=... | note for a human reader -->`); this script finds the threads by
 it, whoever posted them, and reads what the forge already records about each: resolved or
 not, replies, and thumbs-up / thumbs-down reactions on the thread's first comment. Nothing is
 sent anywhere and nothing is kept locally, so anyone who can read the repository gets the same
@@ -53,23 +53,9 @@ from urllib.parse import quote
 
 _spec = importlib.util.spec_from_file_location("review_sweep", Path(__file__).with_name("review-sweep.py"))
 sweep = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(sweep)  # sh, detect, ts, gh_json, gh_pages, glab_pages: one copy of each
+_spec.loader.exec_module(sweep)  # sh, detect, ts, parse_marker, gh_json, gh_pages, glab_pages: one copy of each
 
-# After the fields the helpers add ` | <note for a human reader>`. Only the fields are parsed: the note may
-# be reworded in a later version (one line, no `--`) without losing the threads already posted.
-MARKER = re.compile(r"<!-- combined-review v=1((?: [a-z]+=[a-z0-9_-]+)*)(?: \|(?:(?!--).)*)? -->\s*\Z")
-
-
-def parse_marker(body):
-    """Fields of the marker that ENDS a comment body, or None when the plugin did not post it.
-    Only at the end: the helper appends its own after the text, so a marker pasted into a
-    finding, or quoted by a person mid-comment, is not one. Two known misses: a thread whose
-    poster later added text after the marker is no longer counted, and a human thread that
-    ends on a quoted marker is."""
-    found = MARKER.search(body or "")
-    if not found:
-        return None
-    return dict(kv.split("=", 1) for kv in found.group(1).split())
+parse_marker = sweep.parse_marker
 
 
 def thread(pr, body, created, poster, resolved, reactions, merged=False, replies=0, url="", outcome="unknown"):

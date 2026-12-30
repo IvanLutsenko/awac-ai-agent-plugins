@@ -32,6 +32,10 @@ Usage:
                     or a line number that is not a positive integer.
   --footer         Optional. One visible line added under every posted thread, for
                     example a request to rate the finding with a thumbs-up or -down.
+  --coverage       `full` when the review behind these threads read everything up to
+                    --expected-head and every agent of it finished, else `partial` (the
+                    default). Goes into the marker with that SHA: `/rereview` takes the
+                    revision of a full review as read and diffs from it.
   --expected-head  SHA the findings were analyzed against. Required: compared against
                     the MR's live diff_refs.head_sha before posting anything; if the
                     branch moved since analysis, nothing is posted and the script exits
@@ -93,9 +97,10 @@ def meta_ok(v):
 NOTE = "machine tag of the combined-review plugin, read by /review-stats: do not edit, keep it the last line of the comment"
 
 
-def marker(t):
+def marker(t, rev=None, full=False):
     """Hidden HTML comment that ends every posted thread: `review-stats.py` finds the plugin's
     threads by it, whoever posted them. `source`, `severity` and `class` of the entry are optional.
+    `rev` and `full` come from the run, never from the entry: `review-sweep.py` reads them.
     `resolve_anchors` refuses a malformed one before anything is posted; here a value that is
     not one plain name is left out, never reshaped, so nothing can close the comment or fake
     a field."""
@@ -103,12 +108,14 @@ def marker(t):
     for key in ("source", "severity", "class"):
         if meta_ok(t.get(key)):
             parts.append(f"{key}={t[key]}")
+    if rev:
+        parts.append(f"rev={rev} full={int(full)}")
     return "<!-- " + " ".join(parts) + " | " + NOTE + " -->"
 
 
-def final_body(t, footer=None):
+def final_body(t, footer=None, rev=None, full=False):
     """What goes to the forge: the neutralized finding, the optional visible footer, the marker."""
-    return "\n\n".join(x for x in (neutralize(t["body"]), neutralize(footer or "").strip(), marker(t)) if x)
+    return "\n\n".join(x for x in (neutralize(t["body"]), neutralize(footer or "").strip(), marker(t, rev, full)) if x)
 
 
 def glab_api(path, method=None, headers=None, input_file=None, paginate=False):
@@ -325,6 +332,8 @@ def main():
     ap.add_argument("--threads", required=True)
     ap.add_argument("--expected-head", required=True)
     ap.add_argument("--footer", help="one visible line added under every thread, e.g. a request to rate it")
+    ap.add_argument("--coverage", choices=["full", "partial"], default="partial",
+                    help="full: the review read everything up to --expected-head and every agent finished")
     a = ap.parse_args()
 
     proj = a.repo if a.repo.isdigit() else quote(a.repo, safe="")
@@ -353,7 +362,7 @@ def main():
             continue
         tried += 1
         good, msg, did = post_thread(
-            proj, a.mr, refs, path, line, final_body(t, a.footer), side, t.get("old_path")
+            proj, a.mr, refs, path, line, final_body(t, a.footer, a.expected_head, a.coverage == "full"), side, t.get("old_path")
         )
         print(f"[{'OK ' if good else 'ERR'}] {short} -> {msg}")
         ok += 1 if good else 0

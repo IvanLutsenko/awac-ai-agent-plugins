@@ -60,7 +60,7 @@ a push does not make that push reviewed.
 
 | Bucket | Meaning | What runs |
 |---|---|---|
-| `review` | you never looked, or the head you reviewed is gone (rebase, force-push) | `/rereview -new` if your threads are open, then `/review` |
+| `review` | no full review or approval of yours is on record — a comment typed by hand is neither — or the head you reviewed is gone (rebase, force-push) | `/rereview -new` if your threads are open, then `/review` |
 | `delta` | new commits since the head you reviewed — whoever's turn the forge says it is | `/rereview -new` if your threads are open, then `/review --since <that head>` |
 | `rereview` | your threads are open and it is your turn, or the author replied while you were waiting | `/rereview`, read-only |
 | `merge_only` | only merges of the target since your review — a merged side branch is new code, a `delta` | nothing — listed |
@@ -158,6 +158,8 @@ posts or discards them. Nothing is carried over to the next sweep: it reads the 
   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/post-gitlab-mr-threads.py" \
     --repo "<group/project>" --mr "<iid>" --threads "<threads.json>" --expected-head "<head from the plan>"
   ```
+  Add `--coverage full` when every review step of that PR/MR is `ok` and its report has no `Incomplete:` line
+  and no "not reviewed" / "not fully reviewed", else `--coverage partial` (`/review` Step 7 says what it is for).
   `--expected-head` is the head from the plan, not a fresh read: the helper refuses if the branch
   moved since the review, and skips lines that already carry a thread.
 - **Replies** go into the existing thread, one per thread. The plan holds no thread ids, so fetch them,

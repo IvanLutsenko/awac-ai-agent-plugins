@@ -2,7 +2,7 @@
 
 Multi-agent code review with CodeRabbit CLI integration.
 
-**Version:** 1.30.0
+**Version:** 1.31.0
 
 ---
 
@@ -54,7 +54,7 @@ five agents.
 /review !22                                # GitLab MR explicitly
 /review !22 +threads                       # ...and post findings as inline resolvable MR threads
 /review 123 +threads                       # same on a GitHub PR
-/review feature/CPT-3617 feature/CPT-3600  # Branch diff
+/review feature/PROJ-123 feature/PROJ-100  # Branch diff
 /review feature/X to feature/Y            # Same (with "to")
 /review --base main                        # Current branch vs main
 ```
@@ -102,9 +102,17 @@ version N of the diff"* auto-note and GitHub's `isOutdated` both fire on any lin
 and "исправил" is a claim, not evidence.
 
 The new code gets a full `/review` pass — the five agents, CodeRabbit, the second vendor — on the
-current diff, with findings kept only on lines added since the revision your newest thread was left
-on. A rebase onto the target doesn't count as new code. A finding there holds back `+approve`;
-`+approve-anyway` overrides it. `-new` skips the pass and also holds back the approval.
+current diff, with findings kept only on lines added since the last revision you read in full: your
+approval, or a complete review by this plugin, which writes its revision into the hidden marker of the
+threads it posts. A comment typed by hand and a review an agent dropped out of do not count; with neither
+on record the whole PR/MR is read. A complete review that posted no thread leaves no marker, so without an
+approval the next pass reads that code once more. A rebase onto the target doesn't count as new code. A
+finding there holds back `+approve`; `+approve-anyway` overrides it. `-new` skips the pass and also holds
+back the approval.
+
+Binary files, mode changes, symlinks and submodules have no line an agent can read. Both commands name
+them on an `Unread:` line, and the review counts as incomplete: with `status: on` a PR/MR with a new
+picture in it is not approved on its own, look at the file and use `+approve-anyway`.
 
 ---
 
@@ -119,8 +127,9 @@ on. A rebase onto the target doesn't count as new code. A finding there holds ba
 `/review-sweep` sorts each PR/MR by what it needs: an untouched one gets `/review`; one where you have
 open threads gets `/rereview`, and when commits were pushed after the head you reviewed,
 `/review --since <that head>` — a review of just that delta, minus whatever came in with a merge of
-the target. "The head you reviewed" is what the forge recorded (your approval, the commit your threads
-were opened against), not the time of your last reply. A reply from the author while you were waiting
+the target. "The head you reviewed" is what the forge recorded (your approval, the revision a complete
+review wrote into its threads), not the time of your last reply or a comment typed by hand: a PR/MR you
+only commented on yourself gets a full `/review`. A reply from the author while you were waiting
 puts the PR/MR back on your list; drafts and very large ones are held with a reason; every PR/MR ends
 up in exactly one bucket of the report.
 
@@ -166,7 +175,7 @@ number is a count of threads, not of reactions:
 
 A share is printed only for five threads or more. A PR/MR the forge fails to return is skipped and
 named under `INCOMPLETE`, and the exit code is 1. The forge is the only store: both posting helpers end every thread with a hidden marker
-(`<!-- combined-review v=1 source=… severity=… class=… | machine tag … keep it the last line of the comment -->`: the words after `|` tell whoever opens the comment for editing what the tag is), and the script finds threads by it, whoever
+(`<!-- combined-review v=1 source=… severity=… class=… rev=… full=… | machine tag … keep it the last line of the comment -->`: the words after `|` tell whoever opens the comment for editing what the tag is), and the script finds threads by it, whoever
 posted them. It reads only, and anyone who can read the repository gets the same numbers.
 The first output line names the repository counted (the one `origin` points at); `--since` is a UTC
 date. On an active repository the run takes minutes: the calls go in turn, one per PR on GitHub, two or
@@ -448,6 +457,21 @@ Every finding includes file path and line number:
 ## Changelog
 
 Something missing or wrong in a release? Open an [issue](https://github.com/IvanLutsenko/awac-ai-agent-plugins/issues) or a pull request.
+
+### 1.31.0
+
+- `/rereview` no longer takes code nobody read for reviewed. The revision it diffs from is your approval or
+  a complete review recorded in the hidden marker of its threads (`rev`, `full`), picked by
+  `review-sweep.py baseline`. Before, one comment typed on a later push, or a thread of a review an agent
+  dropped out of, moved it. Threads posted by 1.26–1.30 carry no `rev`: they are used only when nothing
+  better is on record, the report says so, and a review that starts from one is recorded as partial. `/review-sweep` follows the same rule.
+- A push that only replaces a binary file, changes a file mode or puts a file back as in the target branch is
+  not "no new code". Binary files, mode changes, symlinks and submodules are named on an `Unread:` line in
+  both commands, and the review is `incomplete` until you approve by hand.
+- Findings in files with a space, brackets or non-Latin letters in the path, with `./` or an absolute path,
+  are no longer dropped: `filter-findings.py` looks for the paths of the change itself.
+- The position maps moved from the command text into `scripts/diff-map.py`, with one set of `git diff` flags:
+  your `diff.noprefix`, `diff.external` and similar settings no longer shift them.
 
 ### 1.30.0
 
