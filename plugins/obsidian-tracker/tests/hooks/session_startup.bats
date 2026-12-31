@@ -37,14 +37,8 @@ teardown() { teardown_tracking_dir; teardown_vault; }
 }
 
 @test "stale tracking file (>300s) → orphan recovery" {
-  # Create tracking file with old timestamp (10 minutes ago)
-  if command -v gdate &>/dev/null; then
-    OLD_TS=$(gdate -d "10 minutes ago" -u +%Y-%m-%dT%H:%M:%SZ)
-  else
-    OLD_TS=$(date -u -v-10M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)
-  fi
   setup_vault_project "parent/stale-project"
-  create_tracking_file "stale-project" "old goal" "$OLD_TS"
+  create_tracking_file "stale-project" "old goal" "$(jq -nr 'now - 600 | todate')"
 
   result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-startup.sh")
   assert_valid_json "$result"
