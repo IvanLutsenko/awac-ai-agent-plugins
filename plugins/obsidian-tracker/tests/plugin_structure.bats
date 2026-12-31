@@ -168,8 +168,10 @@ setup() {
   done
 }
 
-@test "no command pre-approves a tool that moves or deletes a project or switches the vault" {
+@test "no command pre-approves a tool that deletes a task, moves or deletes a project or switches the vault" {
   # `allowed-tools` skips the permission prompt; these tools must always reach it
-  run grep -nE '^allowed-tools:.*__(initVault|archiveProject|restoreProject|deleteProject)' "$PLUGIN_ROOT"/commands/*.md
-  [ "$status" -eq 1 ]
+  # The list is one line or a YAML block, so look at the whole frontmatter
+  run awk 'FNR == 1 { n = 0 } /^---$/ { n++; next } n == 1 && /__(initVault|archiveProject|restoreProject|deleteProject|deleteTask)/ { print FILENAME ": " $0 }' "$PLUGIN_ROOT"/commands/*.md
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }

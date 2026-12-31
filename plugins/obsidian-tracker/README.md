@@ -188,7 +188,7 @@ The plugin auto-allows read-only and additive MCP tools via a `PermissionRequest
 | `restoreProject` | Restore an archived project |
 | `initVault` | Set the vault path — for every running session at once |
 
-The plugin's own slash commands do not pre-approve them either (`allowed-tools` in `commands/*.md`), except `deleteTask` in `/task`. An `allow` rule in your settings still does, `mcp__plugin_obsidian-tracker_obsidian__*` included.
+The plugin's own slash commands do not pre-approve them either (`allowed-tools` in `commands/*.md`). An `allow` rule in your settings still does, `mcp__plugin_obsidian-tracker_obsidian__*` included.
 
 ### Overriding the policy
 
@@ -244,9 +244,12 @@ To disable auto-allow entirely, disable the plugin or remove the `PermissionRequ
 
 ## Version
 
-4.5.13
+4.5.14
 
 ## Changelog
+
+### 4.5.14
+- **Changed:** `/task` no longer pre-approves `deleteTask`. The command never used it, but as long as it ran, a task and its note could be deleted without a permission check.
 
 ### 4.5.13
 - **Fixed:** hooks that run at the same time in one folder wait for each other. Parallel edits used to lose actions, and several sessions that started together saved one unfinished session several times.
@@ -267,7 +270,7 @@ To disable auto-allow entirely, disable the plugin or remove the `PermissionRequ
 - **Fixed:** `deleteProject` and `archiveProject` refuse a folder that is not a project (no dashboard, README or board), such as `.obsidian` or `alpha/Sessions`. `createProject` refuses `_archive`, `Sessions` and names that start with a dot, and a parent in the archive.
 - **Fixed:** `deleteProject` and `archiveProject` do not reach outside the vault through a symlinked folder, and a short name no longer finds a project in a hidden folder such as `.trash`.
 - **Fixed:** a description of several lines is one line in the dashboard properties. Its other lines used to be read as properties.
-- **Changed:** the slash commands no longer pre-approve `deleteProject`, `archiveProject`, `restoreProject` and `initVault`: each call asks, unless your own settings allow it.
+- **Changed:** the slash commands no longer pre-approve `deleteProject`, `archiveProject`, `restoreProject` and `initVault`: each call goes through the default permission flow, unless your own settings allow it. In `auto` mode that is an automatic check, not always a question to you.
 
 ### 4.5.10
 - **Fixed:** the session of a subproject tracked by its short name is saved by the hooks. It used to be looked up only at the top of the vault, so it was never saved.
