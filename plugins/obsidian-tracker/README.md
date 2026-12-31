@@ -244,9 +244,13 @@ To disable auto-allow entirely, disable the plugin or remove the `PermissionRequ
 
 ## Version
 
-4.5.12
+4.5.13
 
 ## Changelog
+
+### 4.5.13
+- **Fixed:** hooks that run at the same time in one folder wait for each other. Parallel edits used to lose actions, and several sessions that started together saved one unfinished session several times.
+- **Fixed:** a tracking file with broken content is put aside as `.claude/obsidian-tracking.broken.*.json`, and a message names it. It used to stay as "Tracking active" without a name.
 
 ### 4.5.12
 - **Fixed:** two Claude sessions in one folder. `/clear` or a new session no longer ends the tracking of another session that still runs: the tracking file now records the Claude process that owns it. `claude --resume` takes the file over. `/projects` and `/project-new` no longer replace the record of a running session, and save the one a finished session left.

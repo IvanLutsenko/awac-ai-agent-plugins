@@ -137,10 +137,13 @@ teardown() {
 
 @test "an empty or broken file is not a record" {
   mkdir -p .claude
-  for content in '' '{' '[]' '{"project":null}'; do
+  for content in '' ' ' '{' '[]' '{"project":null}'; do
     printf '%s' "$content" > .claude/obsidian-tracking.json
     "$SCRIPTS_DIR/start-tracking.sh" "second" >/dev/null
     [ "$(jq -r .project .claude/obsidian-tracking.json)" = "second" ] || return 1
+    # what was in it is put aside
+    [ -z "$content" ] || [ "$(cat .claude/obsidian-tracking.broken.*)" = "$content" ] || return 1
+    rm -f .claude/obsidian-tracking.broken.*
   done
   [ "$(ls -A .claude)" = "obsidian-tracking.json" ]
 }

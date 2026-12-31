@@ -38,6 +38,7 @@ if [ -z "$HASHES" ]; then
 fi
 
 # Add commits to tracking
+. "$(dirname "$0")/lock-tracking.sh" "$CWD"
 TMP="${TRACKING_FILE}.$$.tmp"
 jq --arg h "$HASHES" '
   ($h | split("\n")) as $new |

@@ -28,6 +28,8 @@ esac
 FILENAME=$(basename "$FILE_PATH")
 TOOL_NAME=$(echo "$INPUT" | jq -r '.tool_name // "Edit"')
 
+. "$(dirname "$0")/lock-tracking.sh" "$CWD"
+
 # Deduplicate: skip if this filename already in actions
 if jq -e --arg f "$FILENAME" '[.actions[] | select(contains($f))] | length > 0' "$TRACKING_FILE" >/dev/null 2>&1; then
   echo '{}'
@@ -41,7 +43,7 @@ else
   ACTION="✏️ $FILENAME"
 fi
 
-# Atomic update. Hooks run at the same time: with one name for all they would empty the file.
+# Atomic update
 TMP="${TRACKING_FILE}.$$.tmp"
 jq --arg a "$ACTION" '.actions += [$a]' "$TRACKING_FILE" > "$TMP" 2>/dev/null \
   && mv "$TMP" "$TRACKING_FILE" 2>/dev/null || rm -f "$TMP"

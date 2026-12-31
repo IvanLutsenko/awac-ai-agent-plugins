@@ -177,10 +177,11 @@ teardown() {
   done
 }
 
-@test "empty project → returns {}" {
+@test "a record with an empty project is put aside" {
   echo '{"project":"","goal":"x","actions":[],"startedAt":"2026-01-01T00:00:00Z"}' > "$TRACKING_FILE"
   result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/session-clear.sh")
-  [ "$result" = "{}" ]
+  echo "$result" | jq -r .systemMessage | grep -qF "$TRACKING_DIR/obsidian-tracking.broken."
+  [ ! -f "$TRACKING_FILE" ]
 }
 
 @test "format contract: entry structure matches mcp renderSessionEntry golden" {

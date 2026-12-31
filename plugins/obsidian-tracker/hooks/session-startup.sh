@@ -7,12 +7,19 @@ CWD=$(echo "$INPUT" | jq -r '.cwd // "."')
 
 TRACKING_FILE="${CWD}/.claude/obsidian-tracking.json"
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$SCRIPT_DIR/lock-tracking.sh" "$CWD" 10
+
+if BROKEN=$("$SCRIPT_DIR/broken-tracking.sh" "$TRACKING_FILE"); then
+  jq -n --arg message "$BROKEN" '{systemMessage: $message}'
+  exit 0
+fi
+
 # Orphaned session from previous terminal close
 if [ -f "$TRACKING_FILE" ]; then
   STARTED_AT=$(jq -r '.startedAt // ""' "$TRACKING_FILE" 2>/dev/null)
   PROJECT=$(jq -r '.project // "unknown"' "$TRACKING_FILE" 2>/dev/null)
 
-  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
   if [ "$("$SCRIPT_DIR/tracking-owner.sh" "$TRACKING_FILE")" = "other" ]; then
     jq -n --arg project "$PROJECT" '{
       "systemMessage": ("Tracking active in another session: " + $project)
