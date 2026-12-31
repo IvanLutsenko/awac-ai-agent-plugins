@@ -2,7 +2,7 @@
 # PermissionRequest — auto-allow obsidian-tracker MCP tools (read-only + additive).
 # Not auto-allowed, they fall through to the default permission flow:
 #   deleteProject, deleteTask       — destroy notes
-#   archiveProject, restoreProject  — move a whole project; a nested one does not return to its parent
+#   archiveProject, restoreProject  — move a whole project
 #   initVault                       — switches the vault for every running session
 #
 # To block a tool per-user, add it to "deny" in ~/.claude/settings.json:

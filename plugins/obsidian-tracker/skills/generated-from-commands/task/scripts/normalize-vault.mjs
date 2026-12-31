@@ -9,15 +9,14 @@
 
 import fs from "fs/promises";
 import path from "path";
-import os from "os";
 import { fileURLToPath } from "url";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const helpersPath = path.join(scriptDir, "..", "mcp", "dist", "helpers.js");
 
-let sanitizeTitle;
+let sanitizeTitle, getVaultPath;
 try {
-  ({ sanitizeTitle } = await import(helpersPath));
+  ({ sanitizeTitle, getVaultPath } = await import(helpersPath));
 } catch {
   console.error(`Cannot load ${helpersPath} — build the MCP server first: cd mcp && npm install && npm run build`);
   process.exit(1);
@@ -28,14 +27,8 @@ const dryRun = args.includes("--dry-run");
 const vaultArg = args.find(a => !a.startsWith("--"));
 
 async function resolveVault() {
-  if (vaultArg) return vaultArg;
-  try {
-    const config = JSON.parse(
-      await fs.readFile(path.join(os.homedir(), ".config", "obsidian-tracker", "config.json"), "utf-8")
-    );
-    if (config.vaultPath) return config.vaultPath;
-  } catch {}
-  if (process.env.OBSIDIAN_VAULT) return process.env.OBSIDIAN_VAULT.replace(/\$HOME/g, os.homedir());
+  const vault = vaultArg || (await getVaultPath());
+  if (vault) return vault;
   console.error("No vault path: pass as argument, set in config.json, or export OBSIDIAN_VAULT");
   process.exit(1);
 }

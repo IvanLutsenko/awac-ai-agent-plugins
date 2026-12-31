@@ -59,6 +59,51 @@ teardown() { teardown_tracking_dir; }
   [ "$(jq -c '.linkedCommits' "$TRACKING_FILE")" = '["abc1234"]' ]
 }
 
+@test "every commit of a command is recorded, a traced process is not" {
+  create_tracking_file
+  out=$'[pid 12345] execve("/usr/bin/git")\n[main abc1234] one\n 1 file changed\n[detached HEAD def56789] two'
+  tool_input_bash "$TEST_DIR" "git commit -m one && git commit -m two" "$out" | "$HOOKS_DIR/track-commit.sh" >/dev/null
+
+  [ "$(jq -c '.linkedCommits' "$TRACKING_FILE")" = '["abc1234","def5678"]' ]
+  [ "$(jq -c '.actions' "$TRACKING_FILE")" = '["💾 commit abc1234","💾 commit def5678"]' ]
+}
+
+@test "other lines in brackets are not commits" {
+  create_tracking_file
+  out=$'[pid 12345] execve\n[Step 1000] build\n[pid abc1234] a\n[deploy 20261230] done\n[Ann def5678] older commit'
+  tool_input_bash "$TEST_DIR" "git commit -m a && ./deploy.sh && git log" "$out" | "$HOOKS_DIR/track-commit.sh" >/dev/null
+
+  [ "$(jq -c '.linkedCommits' "$TRACKING_FILE")" = '["abc1234"]' ]
+}
+
+@test "a log between two commits does not hide the second one" {
+  create_tracking_file
+  out=$'[pid 1234567] execve\n[main abc1234] a\n[Ann abc1234]\n[main def5678] b'
+  tool_input_bash "$TEST_DIR" "git commit -m a; git log -1; git commit -m b" "$out" | "$HOOKS_DIR/track-commit.sh" >/dev/null
+
+  [ "$(jq -c '.actions' "$TRACKING_FILE")" = '["💾 commit abc1234","💾 commit def5678"]' ]
+}
+
+@test "the words git commit in a message are not a call, a quoted path does not hide one" {
+  create_tracking_file
+  tool_input_bash "$TEST_DIR" "git commit -m 'fix git commit hook' && ./deploy.sh" $'[main abc1234] a\n[deploy 20261230] done' |
+    "$HOOKS_DIR/track-commit.sh" >/dev/null
+  [ "$(jq -c '.linkedCommits' "$TRACKING_FILE")" = '["abc1234"]' ]
+
+  create_tracking_file
+  tool_input_bash "$TEST_DIR" 'git commit -m a && git -C "/x y" commit -m b' $'[main abc1234] a\n[main abc1234567] a\n[main def5678] b' |
+    "$HOOKS_DIR/track-commit.sh" >/dev/null
+  [ "$(jq -c '.actions' "$TRACKING_FILE")" = '["💾 commit abc1234","💾 commit def5678"]' ]
+}
+
+@test "a call inside quotes is recorded" {
+  for command in "bash -c 'cd repo && git commit -m x'" 'out="$(cd x && git commit -m y 2>&1)"; echo "$out"' "echo it\\'s && git commit -m 'a'"; do
+    create_tracking_file
+    tool_input_bash "$TEST_DIR" "$command" "[main abc1234] m" | "$HOOKS_DIR/track-commit.sh" >/dev/null
+    [ "$(jq -c '.linkedCommits' "$TRACKING_FILE")" = '["abc1234"]' ] || return 1
+  done
+}
+
 @test "git -c ... commit → also detected" {
   create_tracking_file
   result=$(tool_input_bash "$TEST_DIR" "git -c user.name='Test' commit -m 'test'" "[main def5678] test" | "$HOOKS_DIR/track-commit.sh")

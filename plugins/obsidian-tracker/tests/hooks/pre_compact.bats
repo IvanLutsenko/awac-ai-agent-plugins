@@ -26,16 +26,16 @@ teardown() { teardown_tracking_dir; }
 @test "tracking file exists → project, goal and action count" {
   create_tracking_file_with_actions "compact-project"
   result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/pre-compact.sh")
-  [[ "$result" == *"OBSIDIAN TRACKING ACTIVE"* ]]
-  [[ "$result" == *"Project=compact-project"* ]]
-  [[ "$result" == *"Goal=test goal"* ]]
+  [[ "$result" == *"OBSIDIAN TRACKING ACTIVE"* ]] || return 1
+  [[ "$result" == *"Project=compact-project"* ]] || return 1
+  [[ "$result" == *"Goal=test goal"* ]] || return 1
   [[ "$result" == *"Actions=1"* ]]
 }
 
 @test "output is plain text, not JSON" {
   create_tracking_file
   result=$(hook_input "$TEST_DIR" | "$HOOKS_DIR/pre-compact.sh")
-  [[ "$result" != "{"* ]]
+  [[ "$result" != "{"* ]] || return 1
   [[ "$result" != *"hookSpecificOutput"* ]]
 }
 

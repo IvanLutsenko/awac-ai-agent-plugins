@@ -9,10 +9,10 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, } from "@modelcontextprotocol/sdk/types.js";
 import fs from "fs/promises";
-import { CONFIG_FILE, loadConfig, saveConfig, getVaultPath, validateVaultPath, requireVault, } from "./helpers.js";
+import { CONFIG_FILE, loadConfig, saveConfig, getVaultPath, validateVaultPath, fullVaultPath, requireVault, } from "./helpers.js";
 import { handlers } from "./handlers.js";
 // --- Server ---
-const server = new Server({ name: "obsidian-tracker", version: "4.5.8" }, { capabilities: { tools: {} } });
+const server = new Server({ name: "obsidian-tracker", version: "4.5.13" }, { capabilities: { tools: {} } });
 server.setRequestHandler(ListToolsRequestSchema, async () => {
     return {
         tools: [
@@ -76,7 +76,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             {
                 name: "addBug",
-                description: "Add a bug report to a project",
+                description: "Add a bug report to a project. Fails if the title is taken; it does not update a report",
                 inputSchema: {
                     type: "object",
                     properties: {
@@ -124,7 +124,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             {
                 name: "archiveProject",
-                description: "Archive a project (move to _archive folder)",
+                description: "Archive a project (move to _archive folder). Its dashboard remembers where it was",
                 inputSchema: {
                     type: "object",
                     properties: {
@@ -135,7 +135,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             {
                 name: "restoreProject",
-                description: "Restore an archived project back to active",
+                description: "Restore an archived project to the place it was archived from",
                 inputSchema: {
                     type: "object",
                     properties: {
@@ -146,7 +146,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             {
                 name: "deleteProject",
-                description: "Permanently delete a project",
+                description: "Permanently delete a project. Refuses a folder without a dashboard, README or board",
                 inputSchema: {
                     type: "object",
                     properties: {
@@ -166,7 +166,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
                     type: "object",
                     properties: {
                         project: { type: "string", description: "Project name" },
-                        title: { type: "string", description: "Bug title (exact or partial match)" },
+                        title: { type: "string", description: "Bug title: the full one, or a part that fits one bug only" },
                         resolution: { type: "string", description: "How the bug was resolved" },
                     },
                     required: ["project", "title"],
@@ -372,7 +372,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             {
                 name: "updateProject",
-                description: "Update project description, status, or add context to README",
+                description: "Update project description, status, or add context to README. Fails if status, repository or localPath is given and the project has no dashboard",
                 inputSchema: {
                     type: "object",
                     properties: {
@@ -397,7 +397,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             case "initVault": {
                 if (!args)
                     throw new Error("Missing arguments");
-                const vaultPath = args.vaultPath;
+                const vaultPath = fullVaultPath(args.vaultPath);
                 const isValid = await validateVaultPath(vaultPath);
                 if (!isValid) {
                     try {

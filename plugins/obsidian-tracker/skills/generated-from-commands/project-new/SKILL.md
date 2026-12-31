@@ -53,7 +53,7 @@ mcp__plugin_obsidian_tracker_obsidian__getConfig
    - `/session-log {name}` - log session
    ```
 
-5. **Auto-start tracking:**
+5. **Auto-start tracking** (a record that is already active stays as it is):
    ```bash
    <this skill directory>/scripts/start-tracking.sh "{name}"
    ```

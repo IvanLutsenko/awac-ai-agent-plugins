@@ -250,14 +250,11 @@ Project tracking, task management with kanban boards, bug logging, decision reco
 /track-stop                 # Save session to Obsidian
 ```
 
-**Status:** ✅ Production Ready | **Version:** 4.5.8
+**Status:** ✅ Production Ready | **Version:** 4.5.13
 
-**What's New in 4.5.8:**
-- **Fixed:** parallel sessions no longer lose tasks. Every MCP tool that writes now holds a lock file of the vault in `~/.config/obsidian-tracker/locks/`, so two servers on one vault cannot take the same task number or drop each other's board cards. A lock left by a dead process is taken over; while a live one holds it, each call waits about 30 seconds in its turn and then fails without changing anything. Edits made by hand in Obsidian, or by other programs, do not take the lock.
-- **Fixed:** an unreadable board is an error, not an empty board that gets written back. The same goes for the README in `updateProject` and for task and decision numbers. The session log is appended to, never rewritten.
-- **Changed:** notes are replaced in one step (temporary dot-file, then rename), so a crash cannot leave half a file. An updated note loses its creation date, Finder tags and access lists; a read-only note is still refused.
-- **Fixed:** a failed write no longer leaves a task without a card or two active decisions.
-- Restart running sessions after the update: a server on the old version does not know about the lock.
+**What's New in 4.5.13:**
+- **Fixed:** hooks that run at the same time in one folder wait for each other. Parallel edits used to lose actions, and several sessions that started together saved one unfinished session several times.
+- **Fixed:** a tracking file with broken content is put aside as `.claude/obsidian-tracking.broken.*.json`, and a message names it. It used to stay as "Tracking active" without a name.
 
 **Features:**
 - Auto-tracking via hooks (PreCompact, SessionStart, PostToolUse)

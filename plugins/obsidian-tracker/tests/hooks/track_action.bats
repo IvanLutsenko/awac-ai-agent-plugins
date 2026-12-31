@@ -19,7 +19,7 @@ teardown() { teardown_tracking_dir; }
   [ "$result" = "{}" ]
 
   actions=$(jq -r '.actions[0]' "$TRACKING_FILE")
-  [[ "$actions" == *"✏️"* ]]
+  [[ "$actions" == *"✏️"* ]] || return 1
   [[ "$actions" == *"MyFile.kt"* ]]
 }
 
@@ -29,7 +29,7 @@ teardown() { teardown_tracking_dir; }
   [ "$result" = "{}" ]
 
   actions=$(jq -r '.actions[0]' "$TRACKING_FILE")
-  [[ "$actions" == *"📝"* ]]
+  [[ "$actions" == *"📝"* ]] || return 1
   [[ "$actions" == *"NewFile.kt"* ]]
 }
 
@@ -75,7 +75,16 @@ teardown() { teardown_tracking_dir; }
   tool_input_edit "$TEST_DIR" "/very/deep/nested/path/to/Feature.kt" "Edit" | "$HOOKS_DIR/track-action.sh" >/dev/null
 
   action=$(jq -r '.actions[0]' "$TRACKING_FILE")
-  [[ "$action" == *"Feature.kt"* ]]
+  [[ "$action" == *"Feature.kt"* ]] || return 1
   # Should NOT contain the full path
   [[ "$action" != *"/very/deep"* ]]
+}
+
+@test "hooks that write at the same time do not share a temporary file" {
+  create_tracking_file
+  mkdir "$TRACKING_FILE.tmp" # the name all hooks used: one emptied it while another moved it into place
+  tool_input_edit "$TEST_DIR" "/x/one.kt" | "$HOOKS_DIR/track-action.sh" >/dev/null
+  tool_input_bash "$TEST_DIR" "git commit -m x" "[main abc1234] x" | "$HOOKS_DIR/track-commit.sh" >/dev/null
+  [ "$(jq '.actions | length' "$TRACKING_FILE")" -eq 2 ]
+  [ -z "$(ls "$TRACKING_FILE.tmp")" ]
 }

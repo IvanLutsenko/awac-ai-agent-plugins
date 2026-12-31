@@ -8,7 +8,18 @@ CWD=$(echo "$INPUT" | jq -r '.cwd // "."')
 
 TRACKING_FILE="${CWD}/.claude/obsidian-tracking.json"
 
+. "$(dirname "$0")/lock-tracking.sh" "$CWD" 10
+if BROKEN=$("$(dirname "$0")/broken-tracking.sh" "$TRACKING_FILE"); then
+  jq -n --arg message "$BROKEN" '{systemMessage: $message}'
+  exit 0
+fi
 if [ ! -f "$TRACKING_FILE" ]; then
+  echo '{}'
+  exit 0
+fi
+
+# /clear in this session must not end the tracking of another one in the same folder
+if [ "$("$(dirname "$0")/tracking-owner.sh" "$TRACKING_FILE")" = "other" ]; then
   echo '{}'
   exit 0
 fi
@@ -32,11 +43,32 @@ fi
 if [ -z "$VAULT" ]; then
   VAULT="${OBSIDIAN_VAULT:-$HOME/Documents/ObsidianVault/Projects}"
 fi
-VAULT=$(echo "$VAULT" | sed "s|\\\$HOME|$HOME|g")
+VAULT=${VAULT//\$HOME/"$HOME"}
+case "$VAULT" in "~" | "~/"*) VAULT="$HOME${VAULT#\~}" ;; esac
 
-PROJECT_DIR="$VAULT/$PROJECT"
-if [ ! -d "$PROJECT_DIR" ]; then
-  # Project dir not found — leave tracking file for prompt hook fallback
+# Every exit below keeps the tracking file: it is the only copy of an unsaved session.
+VAULT=$(cd "$VAULT" 2>/dev/null && pwd)
+if [ -z "$VAULT" ]; then
+  echo '{}'
+  exit 0
+fi
+
+# Same rule as resolveProjectPath() in mcp/handlers.ts: a path strictly inside the vault,
+# otherwise a subproject by its short name, if only one fits.
+PROJECT_DIR=$(cd "$VAULT/$PROJECT" 2>/dev/null && pwd)
+case "$PROJECT_DIR/" in
+  "$VAULT"/?*/) ;;
+  *)
+    NAME=$(printf '%s' "$PROJECT" | sed 's/[][*?\\]/\\&/g') # find reads -name as a pattern
+    PROJECT_DIR=$(find -H "$VAULT" -mindepth 1 \( -name Sessions -o -name _archive -o -name ".*" \) -prune -o -type d -name "$NAME" -print0 2>/dev/null |
+      while IFS= read -r -d '' dir; do
+        if [ -e "$dir/Board.md" ] || [ -e "$dir/!Project Dashboard.md" ] || [ -e "$dir/README.md" ]; then printf '%s\n' "$dir"; fi
+      done)
+    ;;
+esac
+# Several projects make a list of paths, which is not a folder.
+# If the tracking file cannot be moved away afterwards, the session would be saved again on every start.
+if [ ! -d "$PROJECT_DIR" ] || [ ! -w "${CWD}/.claude" ]; then
   echo '{}'
   exit 0
 fi
@@ -58,7 +90,7 @@ fi
 # Calculate duration
 DURATION="unknown"
 if [ -n "$STARTED_AT" ]; then
-  START_EPOCH=$(date -j -u -f "%Y-%m-%dT%H:%M:%SZ" "$STARTED_AT" +%s 2>/dev/null || echo "")
+  START_EPOCH=$(jq -r '.startedAt | sub("\\..*"; "Z") | fromdateiso8601' "$TRACKING_FILE" 2>/dev/null || echo "")
   if [ -n "$START_EPOCH" ]; then
     NOW_EPOCH=$(date +%s)
     DURATION_MINS=$(( (NOW_EPOCH - START_EPOCH) / 60 ))

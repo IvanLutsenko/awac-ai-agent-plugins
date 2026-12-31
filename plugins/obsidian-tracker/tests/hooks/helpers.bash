@@ -10,7 +10,7 @@ SCRIPTS_DIR="${PLUGIN_ROOT}/scripts"
 # MCP servers re-read that file on every call — tests must never see the real one.
 export HOME="${BATS_TEST_TMPDIR:-$(mktemp -d)}/home"
 mkdir -p "$HOME"
-unset OBSIDIAN_VAULT
+unset OBSIDIAN_VAULT CLAUDE_PID
 
 setup_tracking_dir() {
   TEST_DIR="$(mktemp -d)"
@@ -21,6 +21,27 @@ setup_tracking_dir() {
 
 teardown_tracking_dir() {
   [ -n "$TEST_DIR" ] && rm -rf "$TEST_DIR"
+}
+
+# Mock vault + config
+setup_vault() {
+  VAULT_DIR="$(mktemp -d)"
+  CONFIG_DIR="$HOME/.config/obsidian-tracker"
+  CONFIG_FILE="$CONFIG_DIR/config.json"
+  # Never write the fixture into the real config, even if helpers.bash breaks
+  [[ "$CONFIG_FILE" == "$BATS_TEST_TMPDIR"/* ]] || return 1
+  mkdir -p "$CONFIG_DIR"
+  echo "{\"vaultPath\":\"$VAULT_DIR\",\"initialized\":true}" > "$CONFIG_FILE"
+}
+
+teardown_vault() {
+  [ -n "$VAULT_DIR" ] && rm -rf "$VAULT_DIR"
+}
+
+setup_vault_project() {
+  local project="${1:-test-project}"
+  mkdir -p "$VAULT_DIR/$project/Sessions"
+  touch "$VAULT_DIR/$project/Board.md"
 }
 
 # Create a tracking file with given content or default
@@ -36,6 +57,14 @@ create_tracking_file() {
   "startedAt": "$started_at"
 }
 EOF
+}
+
+# Give the tracking file an owner: the pid start-tracking.sh takes from CLAUDE_PID.
+# $2: since when, now by default. A process younger than that is not the owner.
+set_owner() {
+  jq --argjson pid "$1" --arg since "${2:-$(jq -nr 'now | todate')}" '.pid = $pid | .pidSince = $since' \
+    "$TRACKING_FILE" > "$TRACKING_FILE.new"
+  mv "$TRACKING_FILE.new" "$TRACKING_FILE"
 }
 
 # Create a tracking file with pre-existing actions

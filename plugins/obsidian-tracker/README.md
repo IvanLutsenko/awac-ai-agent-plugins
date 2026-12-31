@@ -94,7 +94,7 @@ Session + structured summary saved to Obsidian
 
 ### Orphan recovery
 
-If a session was interrupted (terminal closed, crash), the startup hook detects stale tracking files (>5 min old) and auto-saves them to Obsidian before starting a new session.
+If a session was interrupted (terminal closed, crash), the startup hook detects stale tracking files (>5 min old) and auto-saves them to Obsidian before starting a new session. If the project is not in the vault, its short name fits several projects, or a folder cannot be written, the hook says that nothing was saved and keeps the file.
 
 ### Tracking file
 
@@ -105,9 +105,12 @@ Located at `.claude/obsidian-tracking.json`:
   "goal": "Fix bugs",
   "startedAt": "2024-01-29T10:00:00Z",
   "actions": ["✅ Fix search", "✏️ README.md", "💾 commit a1b2c3d"],
-  "linkedCommits": ["a1b2c3d"]
+  "linkedCommits": ["a1b2c3d"],
+  "pid": 12345
 }
 ```
+
+`pid` is the Claude process that started the tracking or went on with it: after `claude --resume`, or as a new session within five minutes. While it runs, `/clear` and new sessions in the same folder leave the file alone. The folder still has one file: work of a second session is added to it.
 
 ## MCP Tools
 
@@ -118,7 +121,7 @@ Located at `.claude/obsidian-tracking.json`:
 | `listProjects` | List all projects with subproject tree (supports `includeArchived`) |
 | `getProject` | Get project details |
 | `createProject` | Create new project |
-| `archiveProject` | Archive a project (move to `_archive/`) |
+| `archiveProject` | Archive a project (move to `_archive/`; the dashboard keeps its place in `archived-from`) |
 | `restoreProject` | Restore an archived project |
 | `deleteProject` | Permanently delete a project |
 | `addTask` | Create task with auto-increment ID + kanban board |
@@ -127,7 +130,7 @@ Located at `.claude/obsidian-tracking.json`:
 | `listTasks` | List tasks with board statuses |
 | `updateProject` | Update description, status, or append context to README |
 | `addBug` | Add bug report |
-| `closeBug` | Close a bug report (exact or partial title match) |
+| `closeBug` | Close a bug report (full title, or a part that fits one bug only) |
 | `addSession` | Add session log |
 | `addSessionSummary` | Create structured session summary with linked entities |
 | `getResumeContext` | Aggregate last session, active tasks, open bugs, decisions |
@@ -185,7 +188,7 @@ The plugin auto-allows read-only and additive MCP tools via a `PermissionRequest
 | `restoreProject` | Restore an archived project |
 | `initVault` | Set the vault path — for every running session at once |
 
-The plugin's own slash commands pre-approve some of these tools while the command runs (`allowed-tools` in `commands/*.md`).
+The plugin's own slash commands do not pre-approve them either (`allowed-tools` in `commands/*.md`), except `deleteTask` in `/task`. An `allow` rule in your settings still does, `mcp__plugin_obsidian-tracker_obsidian__*` included.
 
 ### Overriding the policy
 
@@ -241,9 +244,43 @@ To disable auto-allow entirely, disable the plugin or remove the `PermissionRequ
 
 ## Version
 
-4.5.8
+4.5.13
 
 ## Changelog
+
+### 4.5.13
+- **Fixed:** hooks that run at the same time in one folder wait for each other. Parallel edits used to lose actions, and several sessions that started together saved one unfinished session several times.
+- **Fixed:** a tracking file with broken content is put aside as `.claude/obsidian-tracking.broken.*.json`, and a message names it. It used to stay as "Tracking active" without a name.
+
+### 4.5.12
+- **Fixed:** two Claude sessions in one folder. `/clear` or a new session no longer ends the tracking of another session that still runs: the tracking file now records the Claude process that owns it. `claude --resume` takes the file over. `/projects` and `/project-new` no longer replace the record of a running session, and save the one a finished session left.
+- **Fixed:** `listProjects` shows projects that have only a README or a board. They used to be missing, archived ones too.
+- **Fixed:** the status of a bug is its own status line. A line quoted in the text used to be closed or counted instead. The same for the status of a decision.
+- **Fixed:** `closeBug` and `closeDecision` keep the resolution or the reason when the note has no `Next Steps` or `Consequences` section. `closeDecision` refuses a decision that is not active.
+- **Fixed:** `initVault` and the config accept a path with `~` or `$HOME`. It used to create a folder named `~`. `initVault` refuses an empty or relative path.
+- **Fixed:** several `git commit` calls joined in one command are recorded, not only the first one. Calls inside quotes or after a message of several lines can still be missed. Hooks that run at the same time no longer empty the tracking file. The duration of a session is recorded on Linux too.
+- **Changed:** `archiveProject` refuses a project that is a relative symlink: in the archive it would lead nowhere.
+
+### 4.5.11
+- **Fixed:** `restoreProject` puts a subproject back under its parent. It used to land at the top of the vault. The dashboard keeps the place in `archived-from`; when it does not, or when the parent is gone, the project goes to the top and the answer says so. A folder renamed in `_archive` comes back under its new name.
+- **Fixed:** subprojects of two parents with the same name can both be archived: the second one becomes `name (parent)`.
+- **Fixed:** `deleteProject` and `archiveProject` refuse a folder that is not a project (no dashboard, README or board), such as `.obsidian` or `alpha/Sessions`. `createProject` refuses `_archive`, `Sessions` and names that start with a dot, and a parent in the archive.
+- **Fixed:** `deleteProject` and `archiveProject` do not reach outside the vault through a symlinked folder, and a short name no longer finds a project in a hidden folder such as `.trash`.
+- **Fixed:** a description of several lines is one line in the dashboard properties. Its other lines used to be read as properties.
+- **Changed:** the slash commands no longer pre-approve `deleteProject`, `archiveProject`, `restoreProject` and `initVault`: each call asks, unless your own settings allow it.
+
+### 4.5.10
+- **Fixed:** the session of a subproject tracked by its short name is saved by the hooks. It used to be looked up only at the top of the vault, so it was never saved.
+- **Fixed:** the startup hook says "saved to vault" only when it is. Otherwise it says that nothing was saved and where the record is.
+- **Fixed:** `updateProject` refuses a status, repository or local path when the project has no dashboard to keep them, and changes nothing. It used to report success. `updateTask` says when the completion date and time spent were not saved.
+- **Fixed:** notes and boards with Windows line endings are read and updated. Properties used to stay unchanged, `linkEntity` added a second block of them, and a board got a second set of columns.
+- **Fixed:** the hook that saves a session does not write outside the vault when the tracked name is `..` or alike.
+- **Fixed:** a bug or decision with ".md" in its title is shown under its full title, so `closeBug` finds it by the title you see.
+
+### 4.5.9
+- **Fixed:** `addBug` refuses a title that is already taken. It used to overwrite the old report with its attempted fixes, resolution and status, and report success.
+- **Fixed:** `closeBug` closes the bug you named: the exact title wins, and a part of a title must fit one bug only. It used to close the first file that contained the text. The title a bug was created with now finds it even when the file name lost some characters, and so does a title with "й" or "ё" however the file name stores it. A bug that is not open is refused instead of being reported as closed.
+- **Fixed:** two session summaries of one project within a minute are both kept. The second used to overwrite the first.
 
 ### 4.5.8
 - **Fixed:** parallel sessions no longer lose tasks. Every MCP tool that writes now holds a lock file of the vault in `~/.config/obsidian-tracker/locks/`, so two servers on one vault cannot take the same task number or drop each other's board cards. A lock left by a dead process is taken over; while a live one holds it, each call waits about 30 seconds in its turn and then fails without changing anything. Edits made by hand in Obsidian, or by other programs, do not take the lock.

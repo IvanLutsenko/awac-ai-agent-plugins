@@ -15,6 +15,11 @@ import {
   getNextTaskId,
   getNextDecisionId,
   updateTaskFrontmatter,
+  expandHome,
+  fullVaultPath,
+  getVaultPath,
+  saveConfig,
+  CONFIG_FILE,
   validateVaultPath,
   getProjectPath,
 } from "./helpers.js";
@@ -557,9 +562,47 @@ describe("updateTaskFrontmatter", () => {
     const original = "# No frontmatter\n\nJust text.";
     await fs.writeFile(filePath, original);
 
-    await updateTaskFrontmatter(filePath, { status: "Done" });
+    expect(await updateTaskFrontmatter(filePath, { status: "Done" })).toBe(false);
     const content = await fs.readFile(filePath, "utf-8");
     expect(content).toBe(original);
+  });
+
+  it("writes a value as it is, $& included", async () => {
+    const filePath = path.join(tmpDir, "task.md");
+    await fs.writeFile(filePath, `---\nstatus: Active\n---\n`);
+    expect(await updateTaskFrontmatter(filePath, { status: "a $& b $' c" })).toBe(true);
+    expect(await fs.readFile(filePath, "utf-8")).toBe("---\nstatus: a $& b $' c\n---\n");
+  });
+});
+
+// --- expandHome ---
+
+describe("expandHome", () => {
+  it.each([
+    ["~", os.homedir()],
+    ["~/Notes/My Vault", path.join(os.homedir(), "Notes/My Vault")],
+    ["$HOME/Notes", path.join(os.homedir(), "Notes")],
+    ["/abs/~/x", "/abs/~/x"],
+    ["~other/x", "~other/x"],
+  ])("%s", (given, expected) => {
+    expect(expandHome(given)).toBe(expected);
+  });
+});
+
+describe("getVaultPath", () => {
+  it("expands ~ in the config", async () => {
+    await saveConfig({ vaultPath: "~/v", initialized: true });
+    expect(await getVaultPath()).toBe(path.join(os.homedir(), "v"));
+    await fs.rm(CONFIG_FILE);
+  });
+});
+
+describe("fullVaultPath", () => {
+  it("expands and normalizes a full path", () => {
+    expect(fullVaultPath("~/a/../b/")).toBe(path.join(os.homedir(), "b"));
+  });
+  it.each(["", "notes", "./notes", undefined])("refuses %j: it would mean a folder of the server", (given) => {
+    expect(() => fullVaultPath(given)).toThrow(/full path/);
   });
 });
 
