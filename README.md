@@ -244,11 +244,10 @@ Project tracking, task management with kanban boards, bug logging, decision reco
 /track-stop                 # Save session to Obsidian
 ```
 
-**Status:** ✅ Production Ready | **Version:** 4.5.13
+**Status:** ✅ Production Ready | **Version:** 4.5.14
 
-**What's New in 4.5.13:**
-- **Fixed:** hooks that run at the same time in one folder wait for each other. Parallel edits used to lose actions, and several sessions that started together saved one unfinished session several times.
-- **Fixed:** a tracking file with broken content is put aside as `.claude/obsidian-tracking.broken.*.json`, and a message names it. It used to stay as "Tracking active" without a name.
+**What's New in 4.5.14:**
+- **Changed:** `/task` no longer pre-approves `deleteTask`. The command never used it, but as long as it ran, a task and its note could be deleted without a permission check.
 
 **Features:**
 - Auto-tracking via hooks (PreCompact, SessionStart, PostToolUse)
